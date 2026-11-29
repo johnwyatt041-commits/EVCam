@@ -1,11 +1,11 @@
 # default-e5-realcar-calibration
 
-最后更新：2026-11-30 00:44:42 +08:00
-最后核对：2026-11-30 00:44:42 +08:00
+最后更新：2026-11-30 00:56:55 +08:00
+最后核对：2026-11-30 00:56:55 +08:00
 任务/执行者：default-e5-realcar-calibration / Antigravity
 分支/工作树：codex/e5-recording-startup-fix / E:\GPT\EVCam
-状态：等待实测（已完成单 A 离线验证，未封包/未提交，待上 E5 实车验证）
-当前结论：已从实车 `/private_gkui/AroundViewCalib/calib.log`（2025-05-26 EOL 标定）提取并验证银河 E5（`E245`）四路内外参，生成独立 `outputs/e5_realcar_calibration.json` 并将 App 内置默认 360 标定及 `.mesh` 资产从星舰7替换为 E5 实车默认参数，通过 `417` 测与 `:app:lintIndependentDebug` `0` errors。
+状态：等待实测（已完成 `build30` 封包与 GitHub Pre-release 发布，待上 E5 实车验证）
+当前结论：已从实车 `/private_gkui/AroundViewCalib/calib.log`（2025-05-26 EOL 标定）提取并验证银河 E5（`E245`）四路内外参，替换默认 360 标定及 `.mesh` 资产并随 `build30`（`1.6.6-test-11300040`、`a9722de`）发布 GitHub Pre-release [`v1.6.6-test-11300040-build30`](https://github.com/johnwyatt041-commits/EVCam/releases/tag/v1.6.6-test-11300040-build30)，6 资产 SHA256 核验一致。
 
 ## 来源与坐标验证
 
@@ -28,8 +28,9 @@
 
 ## 最近记录
 
+- 2026-11-30 00:56:55 +08:00 | 封包 `build30` 并发布 GitHub Pre-release（`1.6.6-test-11300040`） | 源码 `a9722de` 打标 `v1.6.6-test-11300040-build30` 推送至 fork，`6` 资产远端 SHA256 核验一致、`build28` 归档 | [v1.6.6-test-11300040-build30](https://github.com/johnwyatt041-commits/EVCam/releases/tag/v1.6.6-test-11300040-build30)
 - 2026-11-30 00:44:42 +08:00 | 生成 E5 实车标定 JSON 并替换 App 内置默认标定（`1.6.6-test-11300040` / `versionCode = 90`） | 生成 `outputs/e5_realcar_calibration.json` 与重投影 `.mesh` 资产，更新内置标定源码与单测，通过 `417` 测、Debug/Release 构建及 Lint `0` errors | [SurroundCalibrationManager.java](../../app/src/main/java/com/kooo/evcam/surround/SurroundCalibrationManager.java)
 
 ## 下一步
 
-1. 打包后上银河 E5 实车验证默认内置 360 拼接、前后/轮位视口与动态引导线（若前摄与 2025-06-29 复标存在约 `1.7°` 差异，可在 4.3 微调或进一步提取复标后参数）。
+1. 下载安装 `build30` 上银河 E5 实车验证默认内置 360 拼接、前后/轮位视口与动态引导线（若前摄与 2025-06-29 复标存在约 `1.7°` 差异，可在 4.3 微调或进一步提取复标后参数）。

@@ -1,10 +1,10 @@
 # 修复模式 E 切 A 再切回四路模式 B 后左右画面卡住
 
-最后更新：2026-11-29 00:15:00 +08:00
-最后核对：2026-11-29 00:15:00 +08:00
+最后更新：2026-11-30 00:56:55 +08:00
+最后核对：2026-11-30 00:56:55 +08:00
 任务/执行者：fix-mode-b-sides-freeze / Antigravity
 分支/工作树：codex/e5-recording-startup-fix / E:\GPT\EVCam
-状态：等待实测（已完成离线 413 测 + 单 A Debug/Release 构建 + Lint 0 errors；待上车实测）
+状态：等待实测（已合流 `a9722de` 随 `build30` 发布 GitHub Pre-release，待上车实测）
 当前结论：已完成 `1.6.6-test-11290008`（`versionCode = 90`）离线修复与验证：在 [SingleCamera.java](../../app/src/main/java/com/kooo/evcam/camera/SingleCamera.java) 动态移除共享 Surface 后重提交 repeating 并同步 `defaultBufferSize`、清理 `dynamicPreviewAttachRunnable` 竞态，接入 `TextureView.onSurfaceTextureUpdated` 预览冻帧 2 级自愈（不断录）；并在 [PreviewModeController.java](../../app/src/main/java/com/kooo/evcam/ui/PreviewModeController.java) 合并延后掩码与退 `mode_a` 解绑时序以消除双次重绑。**尚未在银河 E5 实车验证**。
 
 ## 实测事实与已落地改动
@@ -16,9 +16,10 @@
 
 ## 最近记录
 
+- 2026-11-30 00:56:55 +08:00 | 随 `build30` 提交并发布 GitHub Pre-release（`1.6.6-test-11300040` / `a9722de`） | 已推 `codex/e5-recording-startup-fix` 与 `v1.6.6-test-11300040-build30`，`6` 资产 SHA256 核验一致，待 E5 实车复测 | [v1.6.6-test-11300040-build30](https://github.com/johnwyatt041-commits/EVCam/releases/tag/v1.6.6-test-11300040-build30)
 - 2026-11-29 00:15:00 +08:00 | 完成 mode_b 左右预览冻帧离线修复与验证（`1.6.6-test-11290008` / `versionCode = 90`） | 修动态移除重提交 repeating、`defaultBufferSize` 同步、`onSurfaceTextureUpdated` 2 级冻帧自愈及 Mode A 退场时序；`verify.ps1` `413` 测与 Lint `0` errors 通过，待实车验证 | [SingleCamera.java](../../app/src/main/java/com/kooo/evcam/camera/SingleCamera.java)
 - 2026-11-28 23:55:00 +08:00 | 新建任务并完成 build29 实车日志分析 | 确认左/右仅预览冻帧而录像正常，定位 `mode_a -> mode_b` 仅左/右走动态共享 Surface 增删路径差异及 3 项候选根因 | [SingleCamera.java](../../app/src/main/java/com/kooo/evcam/camera/SingleCamera.java)
 
 ## 下一步
 
-1. 结合原车 360 关悬浮按钮实测结果（或单独发测试包），在银河 E5 实车验证 `mode_e -> mode_a -> mode_b` 切回后左/右预览画面流畅出图及退 `mode_a` 无冗余重建。
+1. 安装 `build30` 结合原车 360 关悬浮按钮实测结果，在银河 E5 实车验证 `mode_e -> mode_a -> mode_b` 切回后左/右预览画面流畅出图及退 `mode_a` 无冗余重建。

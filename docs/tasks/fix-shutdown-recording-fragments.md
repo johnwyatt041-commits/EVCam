@@ -1,11 +1,11 @@
 # 修复每次上车遗留 3 个 `.mp4.pending` 录像碎片
 
-最后更新：2026-11-30 00:25:23 +08:00
-最后核对：2026-11-30 00:25:23 +08:00
+最后更新：2026-11-30 00:56:55 +08:00
+最后核对：2026-11-30 00:56:55 +08:00
 任务/执行者：fix-shutdown-recording-fragments / Antigravity
 分支/工作树：codex/e5-recording-startup-fix / E:\GPT\EVCam
-状态：等待实测
-当前结论：已完成息屏全类型本地录制封口、关机/存储卸载同步封口、息屏规则防反触发、车门/挡位 VHAL 诊断增强及设置项更新（`1.6.6-test-11300018` / `versionCode = 90`，未提交未封包）；离线 `417` 测与 `:app:lintIndependentDebug` `0 errors` 通过，待银河 E5 实车验证。
+状态：等待实测（已合流 `a9722de` 随 `build30` 发布 GitHub Pre-release，待 E5 实车验证）
+当前结论：已完成息屏全类型本地录制封口、关机/存储卸载同步封口、息屏规则防反触发、车门/挡位 VHAL 诊断增强及设置项更新，并随 `build30`（`1.6.6-test-11300040` / `a9722de`）发布 GitHub Pre-release [`v1.6.6-test-11300040-build30`](https://github.com/johnwyatt041-commits/EVCam/releases/tag/v1.6.6-test-11300040-build30)；离线 `417` 测与 `:app:lintIndependentDebug` `0 errors` 通过，待银河 E5 实车验证。
 
 ## 根因核实
 
@@ -29,8 +29,9 @@
 
 ## 最近记录
 
+- 2026-11-30 00:56:55 +08:00 | 随 `build30` 提交并发布 GitHub Pre-release（`1.6.6-test-11300040` / `a9722de`） | 已推 `codex/e5-recording-startup-fix` 与 `v1.6.6-test-11300040-build30`，`6` 资产远端 SHA256 核验一致，待 E5 实车复测 | [v1.6.6-test-11300040-build30](https://github.com/johnwyatt041-commits/EVCam/releases/tag/v1.6.6-test-11300040-build30)
 - 2026-11-30 00:25:23 +08:00 | 完成息屏/关机/卸载录像安全封口修复与离线验证（`1.6.6-test-11300018` / `versionCode = 90`） | `417` 测 `0` 败/错/跳，Debug/Release 与 `:app:lintIndependentDebug` (`0 errors / 2265 warnings`) 全过，待实车复测 | `work/verification/build-20261130-001840-919.log`
 
 ## 下一步
 
-1. 合并封包上银河 E5 实车验证：行车离开 P 挡录制 → 停车挂 P 挡开门下车 → 关门锁车息屏，复查再次上车是否不再提示 `.mp4.pending` 碎片，并观察导出日志中 `主驾车门状态变化` 与 `VHAL 挡位/车门诊断`。
+1. 安装 `build30` 上银河 E5 实车验证：行车离开 P 挡录制 → 停车挂 P 挡开门下车 → 关门锁车息屏，复查再次上车是否不再提示 `.mp4.pending` 碎片，并观察导出日志中 `主驾车门状态变化` 与 `VHAL 挡位/车门诊断`。
