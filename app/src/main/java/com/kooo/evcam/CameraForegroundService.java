@@ -1,15 +1,19 @@
 package com.kooo.evcam;
 
 import com.kooo.evcam.AppLog;
+import com.kooo.evcam.camera.CameraManagerHolder;
 import com.kooo.evcam.camera.MultiCameraManager;
+import com.kooo.evcam.camera.RecordingShutdownGuard;
 // import android.app.AlarmManager;  // 已移除，使用 TIME_TICK 替代
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
@@ -18,6 +22,7 @@ import android.os.Looper;
 import android.util.Log;
 
 import androidx.core.app.NotificationCompat;
+import androidx.core.content.ContextCompat;
 
 /**
  * 前台服务，用于在后台使用摄像头
@@ -42,6 +47,9 @@ public class CameraForegroundService extends Service {
     private static final long CAMERA_REPAIR_INTERVAL_MS = 5000;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private Runnable cameraRepairRunnable;
+    private BroadcastReceiver systemEventReceiver;
+    private BroadcastReceiver storageEventReceiver;
+    private Runnable bgScreenOffStopRunnable;
 
     private static volatile boolean isForegroundReady = false;
     private static volatile boolean explicitStopRequested = false;
@@ -82,7 +90,134 @@ public class CameraForegroundService extends Service {
         startRemoteServicesIfNeeded();
         com.kooo.evcam.vehicle.VehicleAutomationCoordinator.getInstance().startOrReload(this);
 
+        registerLifecycleGuards();
         startCameraRepairLoop();
+    }
+
+    private void registerLifecycleGuards() {
+        if (systemEventReceiver == null) {
+            systemEventReceiver = new BroadcastReceiver() {
+                @Override
+                public void onReceive(Context context, Intent intent) {
+                    if (intent == null || intent.getAction() == null) {
+                        return;
+                    }
+                    String action = intent.getAction();
+                    if (RecordingShutdownGuard.isShutdownAction(action)) {
+                        finalizeActiveRecordingNow("Service收到关机广播: " + action);
+                    } else if (Intent.ACTION_SCREEN_OFF.equals(action)) {
+                        scheduleBackgroundScreenOffStopIfNoUi();
+                    } else if (Intent.ACTION_SCREEN_ON.equals(action)) {
+                        cancelBackgroundScreenOffStop();
+                    }
+                }
+            };
+            IntentFilter sysFilter = new IntentFilter();
+            sysFilter.addAction(Intent.ACTION_SHUTDOWN);
+            sysFilter.addAction(RecordingShutdownGuard.ACTION_QUICKBOOT_POWEROFF);
+            sysFilter.addAction(RecordingShutdownGuard.ACTION_HTC_QUICKBOOT_POWEROFF);
+            sysFilter.addAction(Intent.ACTION_SCREEN_OFF);
+            sysFilter.addAction(Intent.ACTION_SCREEN_ON);
+            ContextCompat.registerReceiver(this, systemEventReceiver, sysFilter, ContextCompat.RECEIVER_EXPORTED);
+        }
+
+        if (storageEventReceiver == null) {
+            storageEventReceiver = new BroadcastReceiver() {
+                @Override
+                public void onReceive(Context context, Intent intent) {
+                    if (intent == null || intent.getAction() == null) {
+                        return;
+                    }
+                    String action = intent.getAction();
+                    String eventPath = intent.getData() != null ? intent.getData().getPath() : null;
+                    MultiCameraManager manager = CameraManagerHolder.getInstance().getCameraManager();
+                    String activePath = manager != null
+                            ? manager.getActiveRecordingDirPath()
+                            : StorageHelper.getVideoDir(CameraForegroundService.this).getAbsolutePath();
+                    boolean usingExternal = new AppConfig(CameraForegroundService.this).isUsingExternalSdCard();
+                    if (RecordingShutdownGuard.shouldStopRecordingOnStorageEvent(
+                            action, eventPath, activePath, usingExternal)) {
+                        finalizeActiveRecordingNow("Service收到存储卸载广播: " + action + " (" + eventPath + ")");
+                    }
+                }
+            };
+            IntentFilter storageFilter = new IntentFilter();
+            storageFilter.addAction(Intent.ACTION_MEDIA_EJECT);
+            storageFilter.addAction(Intent.ACTION_MEDIA_UNMOUNTED);
+            storageFilter.addAction(Intent.ACTION_MEDIA_REMOVED);
+            storageFilter.addAction(Intent.ACTION_MEDIA_BAD_REMOVAL);
+            storageFilter.addDataScheme("file");
+            ContextCompat.registerReceiver(this, storageEventReceiver, storageFilter, ContextCompat.RECEIVER_EXPORTED);
+        }
+    }
+
+    private void unregisterLifecycleGuards() {
+        cancelBackgroundScreenOffStop();
+        if (systemEventReceiver != null) {
+            try {
+                unregisterReceiver(systemEventReceiver);
+            } catch (Exception e) {
+                AppLog.w(TAG, "注销系统事件接收器失败: " + e.getMessage());
+            }
+            systemEventReceiver = null;
+        }
+        if (storageEventReceiver != null) {
+            try {
+                unregisterReceiver(storageEventReceiver);
+            } catch (Exception e) {
+                AppLog.w(TAG, "注销存储事件接收器失败: " + e.getMessage());
+            }
+            storageEventReceiver = null;
+        }
+    }
+
+    private void cancelBackgroundScreenOffStop() {
+        if (bgScreenOffStopRunnable != null) {
+            mainHandler.removeCallbacks(bgScreenOffStopRunnable);
+            bgScreenOffStopRunnable = null;
+        }
+    }
+
+    private void scheduleBackgroundScreenOffStopIfNoUi() {
+        if (MainActivity.getInstance() != null) {
+            return;
+        }
+        AppConfig config = new AppConfig(this);
+        if (config.isScreenOffRecordingEnabled()) {
+            return;
+        }
+        MultiCameraManager manager = CameraManagerHolder.getInstance().getCameraManager();
+        if (manager == null || (!manager.isRecording() && !manager.isPreparingRecording())) {
+            return;
+        }
+        cancelBackgroundScreenOffStop();
+        bgScreenOffStopRunnable = () -> {
+            bgScreenOffStopRunnable = null;
+            if (MainActivity.getInstance() != null) {
+                return;
+            }
+            if (new AppConfig(CameraForegroundService.this).isScreenOffRecordingEnabled()) {
+                return;
+            }
+            finalizeActiveRecordingNow("后台无界面息屏自动停录封口");
+        };
+        mainHandler.postDelayed(bgScreenOffStopRunnable, RecordingShutdownGuard.SCREEN_OFF_STOP_DELAY_MS);
+    }
+
+    private void finalizeActiveRecordingNow(String reason) {
+        cancelBackgroundScreenOffStop();
+        MainActivity activity = MainActivity.getInstance();
+        if (activity != null) {
+            activity.handleEmergencyRecordingFinalize(reason);
+            return;
+        }
+        MultiCameraManager manager = CameraManagerHolder.getInstance().getCameraManager();
+        if (manager != null && (manager.isRecording() || manager.isPreparingRecording())) {
+            AppLog.w(TAG, "后台直接停录封口: " + reason);
+            manager.stopRecordingBlocking(true, RecordingShutdownGuard.EMERGENCY_STOP_WAIT_TIMEOUT_MS);
+            manager.closeAllCameras();
+            AppLog.saveToPersistentLog(this);
+        }
     }
     
     /**
@@ -299,6 +434,7 @@ public class CameraForegroundService extends Service {
     public void onDestroy() {
         isForegroundReady = false;
         stopCameraRepairLoop();
+        unregisterLifecycleGuards();
 
         if (com.kooo.evcam.lifecycle.AppLifecycleState.shouldScheduleServiceRestart(this, explicitStopRequested)) {
             AppLog.d(TAG, "Service destroyed - 调度服务重启...");

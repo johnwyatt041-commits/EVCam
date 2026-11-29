@@ -96,6 +96,8 @@ public final class PreviewModeController implements PreviewModeHost, MultiCamera
     private PreviewMode currentMode;
     private boolean surroundHostEligible = true;
     private boolean deferredRebindOnHostEligible = false;
+    private boolean pendingDeferredModeATeardown = false;
+    private boolean lastStateApplyHandledModeADetach = false;
     private boolean editorActive = false;
     private boolean opacityPreviewMode = false;
     private int modeCPrimaryIndex = PreviewLayoutModel.FRONT;
@@ -289,7 +291,7 @@ public final class PreviewModeController implements PreviewModeHost, MultiCamera
         applyStateToLayoutAndShell();
         syncModeDSideSubscriptions();
         applyVisibilityMaskToCameras(false);
-        if (wasModeA && normalized != PreviewMode.MODE_A) {
+        if (shouldScheduleExtraModeAExitRebind(wasModeA, normalized, lastStateApplyHandledModeADetach)) {
             if (surroundHostEligible) {
                 deferredRebindOnHostEligible = false;
                 mainHandler.post(callbacks::onRebindVisibleTextureViews);
@@ -579,6 +581,7 @@ public final class PreviewModeController implements PreviewModeHost, MultiCamera
     }
 
     private void applyStateToLayoutAndShell() {
+        lastStateApplyHandledModeADetach = false;
         boolean mainEnabled = appConfig.isMainPreviewEnabled();
         if (previewLayout != null) {
             previewLayout.setMainPreviewEnabled(mainEnabled);
@@ -587,6 +590,7 @@ public final class PreviewModeController implements PreviewModeHost, MultiCamera
         boolean showModeADisabledGuide = shouldShowModeAPreviewDisabledGuide(currentMode, mainEnabled);
 
         if (wantSurroundGl && modeAContainer != null) {
+            pendingDeferredModeATeardown = false;
             hideModeADisabledGuide();
             if (previewLayout != null) {
                 previewLayout.setVisibility(View.GONE);
@@ -604,7 +608,7 @@ public final class PreviewModeController implements PreviewModeHost, MultiCamera
                 surroundModeAView.refreshFromPreferences();
             }
         } else if (showModeADisabledGuide && modeAContainer != null) {
-            detachSurroundModeAView(false);
+            lastStateApplyHandledModeADetach = detachSurroundModeAView(false);
             if (previewLayout != null) {
                 previewLayout.setVisibility(View.GONE);
             }
@@ -626,7 +630,7 @@ public final class PreviewModeController implements PreviewModeHost, MultiCamera
                     && mainEnabled && surroundHostEligible
                     && currentMode != PreviewMode.MODE_A
                     && previewLayout != null;
-            detachSurroundModeAView(deferClearForSurfaceAttach);
+            lastStateApplyHandledModeADetach = detachSurroundModeAView(deferClearForSurfaceAttach);
         }
 
         BlindSpotService.setInternal360Active(context, wantSurroundGl);
@@ -636,35 +640,39 @@ public final class PreviewModeController implements PreviewModeHost, MultiCamera
         refreshShortcutsOverlay();
     }
 
-    private void detachSurroundModeAView(boolean waitForOrdinaryTextureAttach) {
-        if (surroundModeAView == null) return;
+    private boolean detachSurroundModeAView(boolean waitForOrdinaryTextureAttach) {
+        if (surroundModeAView == null) {
+            pendingDeferredModeATeardown = false;
+            return false;
+        }
         final SurroundModeAView viewToDetach = surroundModeAView;
         surroundModeAView = null;
 
         Runnable teardownAction = () -> {
+            pendingDeferredModeATeardown = false;
             if (cameraManager != null && previewLayout != null && currentMode != PreviewMode.MODE_A) {
                 cameraManager.setCameraPreviewVisibilities(getEffectiveCameraVisibilityMap());
-            }
-            if (appConfig.isMainPreviewEnabled() && currentMode != PreviewMode.MODE_A) {
-                callbacks.onRebindVisibleTextureViews();
             }
             viewToDetach.deactivateModeA(cameraManager, () -> {
                 if (modeAContainer != null) {
                     modeAContainer.removeView(viewToDetach);
                 }
             });
+            if (appConfig.isMainPreviewEnabled() && currentMode != PreviewMode.MODE_A) {
+                callbacks.onRebindVisibleTextureViews();
+            }
         };
 
         if (waitForOrdinaryTextureAttach && previewLayout != null) {
-            // Keep cameras open until TextureView creates its SurfaceTexture during the next layout traversal
-            // so exiting 360 A never falls into an unused close/reopen race.
-            if (cameraManager != null) {
-                cameraManager.setCameraPreviewVisibilities(getEffectiveCameraVisibilityMap());
-            }
+            // Defer camera visibility mask & Mode A detach until previewLayout lays out visible TextureViews
+            // so exiting 360 A neither closes cameras prematurely nor triggers duplicate dynamic-add/rebind churn.
+            pendingDeferredModeATeardown = true;
             previewLayout.post(teardownAction);
         } else {
+            pendingDeferredModeATeardown = false;
             teardownAction.run();
         }
+        return true;
     }
 
     private void showModeADisabledGuide() {
@@ -746,6 +754,9 @@ public final class PreviewModeController implements PreviewModeHost, MultiCamera
 
     private void applyVisibilityMaskToCameras(boolean forceApply) {
         if (cameraManager == null || previewLayout == null) return;
+        if (shouldDeferVisibilityMaskForModeAExit(forceApply, pendingDeferredModeATeardown)) {
+            return;
+        }
         if (!forceApply && !shouldApplyVisibilityMaskImmediately(surroundHostEligible)) {
             return;
         }
@@ -994,6 +1005,17 @@ public final class PreviewModeController implements PreviewModeHost, MultiCamera
 
     public static boolean shouldApplyVisibilityMaskImmediately(boolean hostEligible) {
         return hostEligible;
+    }
+
+    static boolean shouldDeferVisibilityMaskForModeAExit(boolean forceApply,
+                                                         boolean pendingDeferredModeATeardown) {
+        return !forceApply && pendingDeferredModeATeardown;
+    }
+
+    static boolean shouldScheduleExtraModeAExitRebind(boolean wasModeA,
+                                                      @NonNull PreviewMode nextMode,
+                                                      boolean handledBySurroundDetach) {
+        return wasModeA && nextMode != PreviewMode.MODE_A && !handledBySurroundDetach;
     }
 
     /**

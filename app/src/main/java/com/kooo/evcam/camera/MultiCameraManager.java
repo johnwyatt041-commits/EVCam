@@ -100,12 +100,14 @@ public class MultiCameraManager {
 
     private boolean isRecording = false;
     private volatile boolean stoppingRecording;
+    private java.util.concurrent.CountDownLatch currentStopFinalizeLatch;
     private final List<Runnable> recordingStoppedCallbacks = new ArrayList<>();
     private final PreviewDemand previewDemand = new PreviewDemand();
     private volatile boolean repairSuppressed = false;  // 主动关闭摄像头时抑制 repair loop
     private boolean useCodecRecording = false;  // 是否使用软编码录制（用于 L6/L7）
     private boolean useRelayWrite = false;      // 是否使用中转写入（录制到内部存储，异步传输到U盘）
     private File finalSaveDir = null;           // 最终存储目录（用于中转写入模式）
+    private volatile File activeRecordingSaveDir = null;  // 当前实际写入的分段目录
     private volatile int lastNotifiedSegmentIndex = -1;  // 已通知的分段索引，避免重复通知
     private long overrideSegmentDurationMs = 0;  // 临时覆盖分段时长（0=使用配置值，>0=使用此值）
     
@@ -611,6 +613,14 @@ public class MultiCameraManager {
             return;
         }
         camera.onPreviewTextureDestroyed(destroyedSurfaceTexture);
+    }
+
+    public void onPreviewSurfaceFrameRendered(String cameraKey, SurfaceTexture updatedSurfaceTexture) {
+        SingleCamera camera = cameras.get(cameraKey);
+        if (camera == null) {
+            return;
+        }
+        camera.onPreviewSurfaceFrameRendered(updatedSurfaceTexture);
     }
 
     public void setMainPreviewEnabled(boolean enabled) {
@@ -1339,6 +1349,7 @@ public class MultiCameraManager {
         
         // 获取录制目录（可能是临时目录或最终目录）
         File saveDir = StorageHelper.getRecordingDir(context);
+        activeRecordingSaveDir = saveDir;
         
         // 如果不使用中转写入（直接写入U盘），检查U盘是否可用
         if (!useRelayWrite) {
@@ -1691,6 +1702,7 @@ public class MultiCameraManager {
         
         // 获取录制目录（可能是临时目录或最终目录）
         File saveDir = StorageHelper.getRecordingDir(context);
+        activeRecordingSaveDir = saveDir;
         if (!saveDir.exists()) {
             saveDir.mkdirs();
         }
@@ -2613,10 +2625,13 @@ public class MultiCameraManager {
         startupWatchdog.cancel();
         startupTracker.reset(java.util.Collections.emptyList());
         currentRecordingKeys = java.util.Collections.emptyList();
+        final java.util.concurrent.CountDownLatch finalizeLatch;
         synchronized (this) {
             if (onStopped != null) recordingStoppedCallbacks.add(onStopped);
             if (stoppingRecording) return;
             stoppingRecording = true;
+            finalizeLatch = new java.util.concurrent.CountDownLatch(1);
+            currentStopFinalizeLatch = finalizeLatch;
         }
         final boolean savedRelayWrite = useRelayWrite;
         final File savedFinalDir = finalSaveDir;
@@ -2757,10 +2772,12 @@ public class MultiCameraManager {
                 AppLog.e(TAG, "Error in stopRecording", e);
             } finally {
                 closeCompositeInputs();
+                finalizeLatch.countDown();
                 mainHandler.post(() -> finishStoppingRecording(stoppingKeys));
             }
         }, "StopRecording-" + System.currentTimeMillis()).start();
         finalSaveDir = null;
+        activeRecordingSaveDir = null;
         
         // 清理 Watchdog 回退状态
         currentRecordingTimestamp = null;
@@ -2769,6 +2786,54 @@ public class MultiCameraManager {
         isRebuildingRecording = false;  // 重置重建标志
         
         AppLog.d(TAG, "All cameras stopped recording");
+    }
+
+    /**
+     * 同步阻塞等待当前录制分段完成停止与 MP4 索引封口（有界超时，避免死等或损坏 .pending）。
+     * 该方法等待后台写盘线程释放 Muxer，不依赖主线程 Looper，因此在主线程调用也是安全的。
+     */
+    public boolean stopRecordingBlocking(boolean skipRelayTransfer, long timeoutMs) {
+        boolean needStop;
+        synchronized (this) {
+            needStop = isRecording || preparingRecording || stoppingRecording || !codecRecorders.isEmpty();
+        }
+        if (!needStop) {
+            return true;
+        }
+        stopRecording(skipRelayTransfer, null);
+        java.util.concurrent.CountDownLatch latch;
+        synchronized (this) {
+            latch = currentStopFinalizeLatch;
+        }
+        if (latch == null) {
+            return true;
+        }
+        long waitMs = Math.max(100L, timeoutMs);
+        try {
+            boolean completed = latch.await(waitMs, java.util.concurrent.TimeUnit.MILLISECONDS);
+            if (!completed) {
+                AppLog.w(TAG, "Timed out waiting for recording finalization after " + waitMs + "ms");
+            } else {
+                AppLog.i(TAG, "Recording finalized cleanly within " + waitMs + "ms");
+            }
+            return completed;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            AppLog.w(TAG, "Interrupted while waiting for recording finalization");
+            return false;
+        }
+    }
+
+    public String getActiveRecordingDirPath() {
+        File dir = activeRecordingSaveDir;
+        if (dir != null) {
+            return dir.getAbsolutePath();
+        }
+        File fallbackFinal = finalSaveDir;
+        if (fallbackFinal != null) {
+            return fallbackFinal.getAbsolutePath();
+        }
+        return StorageHelper.getVideoDir(context).getAbsolutePath();
     }
 
     private void finishStoppingRecording(List<String> keys) {
@@ -2786,6 +2851,7 @@ public class MultiCameraManager {
         List<Runnable> callbacks;
         synchronized (this) {
             stoppingRecording = false;
+            currentStopFinalizeLatch = null;
             callbacks = new ArrayList<>(recordingStoppedCallbacks);
             recordingStoppedCallbacks.clear();
         }

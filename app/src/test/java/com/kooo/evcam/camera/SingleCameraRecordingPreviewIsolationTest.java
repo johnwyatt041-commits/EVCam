@@ -569,6 +569,10 @@ public class SingleCameraRecordingPreviewIsolationTest {
                 device, session, sharedConfig,
                 previewSurface, previewSurfaceTexture, previewSurface,
                 true, previewSurface, surroundSurface, recordSurface);
+        Size size1280 = mock(Size.class);
+        when(size1280.getWidth()).thenReturn(1280);
+        when(size1280.getHeight()).thenReturn(800);
+        camera.setPreviewSizeForTest(size1280);
 
         Handler handler = mock(Handler.class);
         List<Runnable> immediateTasks = new ArrayList<>();
@@ -597,7 +601,7 @@ public class SingleCameraRecordingPreviewIsolationTest {
         verify(requestBuilder).addTarget(recordSurface);
         verify(requestBuilder).addTarget(previewSurface);
         verify(requestBuilder, never()).addTarget(surroundSurface);
-        verify(session).setRepeatingRequest(eq(captureRequest), any(), eq(handler));
+        verify(session, times(1)).setRepeatingRequest(eq(captureRequest), any(), eq(handler));
         verify(session, never()).updateOutputConfiguration(any());
         assertEquals(1, delayedTasks.size());
         assertEquals(Long.valueOf(SingleCamera.DYNAMIC_REMOVE_DRAIN_DELAY_MS), delays.get(0));
@@ -612,15 +616,87 @@ public class SingleCameraRecordingPreviewIsolationTest {
         assertFalse(camera.isActivePreviewPrimaryAbandonedForTest());
         verify(session, never()).close();
 
-        // Step 3: Retry succeeds cleanly; session and primary preview config remain healthy.
+        // Step 3: Retry succeeds cleanly; repeating targets are refreshed post-update and buffer size is re-synced.
         delayedTasks.get(1).run();
         verify(sharedConfig, times(2)).removeSurface(surroundSurface);
         verify(session, times(2)).updateOutputConfiguration(sharedConfig);
         verify(sharedConfig, times(1)).addSurface(surroundSurface);
+        verify(session, times(2)).setRepeatingRequest(eq(captureRequest), any(), eq(handler));
+        verify(previewSurfaceTexture, atLeastOnce()).setDefaultBufferSize(1280, 800);
         assertFalse(camera.isActivePreviewPrimaryAbandonedForTest());
         verify(session, never()).close();
         verify(camera, never()).recreateSession();
         verify(camera, never()).recreateSession(anyBoolean());
+    }
+
+    @Test
+    public void clearingSurroundSurfaceCancelsPendingDynamicPreviewAttachRunnable() {
+        Surface surroundSurface = mock(Surface.class);
+        when(surroundSurface.isValid()).thenReturn(true);
+
+        SingleCamera camera = createSpyCamera(textureView);
+        camera.setRecordSurface(recordSurface, true);
+        camera.setMainPreviewEnabled(true);
+        camera.setSurroundPreviewSurface(surroundSurface, null, false);
+        camera.attachRecordingSessionStateForTest(
+                device, session, sharedConfig,
+                previewSurface, previewSurfaceTexture, previewSurface,
+                true, previewSurface, surroundSurface, recordSurface);
+
+        Handler handler = mock(Handler.class);
+        camera.setBackgroundHandlerForTest(handler);
+
+        camera.setSurroundPreviewSurface(null, null);
+
+        verify(handler, times(3)).removeCallbacks(any(Runnable.class));
+        verify(handler).post(any(Runnable.class));
+    }
+
+    @Test
+    public void frozenPreviewWatchdogRefreshesRepeatingFirstThenRebuildsWithFreshSurfaceAndResetsOnFrameRendered()
+            throws Exception {
+        Size size1280 = mock(Size.class);
+        when(size1280.getWidth()).thenReturn(1280);
+        when(size1280.getHeight()).thenReturn(800);
+        when(textureView.isShown()).thenReturn(true);
+
+        SingleCamera camera = createSpyCamera(textureView);
+        camera.setPreviewSizeForTest(size1280);
+        camera.setRecordSurface(recordSurface, true);
+        camera.setMainPreviewEnabled(true);
+        camera.attachRecordingSessionStateForTest(
+                device, session, sharedConfig,
+                previewSurface, previewSurfaceTexture, previewSurface,
+                true, previewSurface, recordSurface);
+
+        long t0 = 100_000L;
+        camera.setPreviewFreezeStateForTest(t0, t0 - 500L);
+
+        assertFalse(camera.checkAndRecoverFrozenPreviewIfNeeded(
+                t0 + SingleCamera.PREVIEW_FREEZE_TIMEOUT_MS - 1L));
+        verify(session, never()).setRepeatingRequest(any(), any(), any());
+
+        long t1 = t0 + SingleCamera.PREVIEW_FREEZE_TIMEOUT_MS;
+        assertTrue(camera.checkAndRecoverFrozenPreviewIfNeeded(t1));
+        assertEquals(1, camera.getPreviewFreezeRecoveryCountForTest());
+        verify(previewSurfaceTexture).setDefaultBufferSize(1280, 800);
+        verify(session, times(1)).setRepeatingRequest(eq(captureRequest), any(), nullable(Handler.class));
+        verify(camera, never()).recreateSession(anyBoolean());
+        verify(session, never()).close();
+
+        long t2 = t1 + SingleCamera.PREVIEW_FREEZE_TIMEOUT_MS;
+        camera.setPreviewFreezeStateForTest(t1, t0 - 500L);
+        assertTrue(camera.checkAndRecoverFrozenPreviewIfNeeded(t2));
+        assertEquals(2, camera.getPreviewFreezeRecoveryCountForTest());
+        assertTrue(camera.isSessionPreviewSurfaceDeadForTest());
+        verify(camera, times(1)).recreateSession(true);
+
+        long t3 = t2 + SingleCamera.PREVIEW_FREEZE_TIMEOUT_MS;
+        assertFalse(camera.checkAndRecoverFrozenPreviewIfNeeded(t3));
+        verify(camera, times(1)).recreateSession(true);
+
+        camera.onPreviewSurfaceFrameRendered(previewSurfaceTexture);
+        assertEquals(0, camera.getPreviewFreezeRecoveryCountForTest());
     }
 
     @Test

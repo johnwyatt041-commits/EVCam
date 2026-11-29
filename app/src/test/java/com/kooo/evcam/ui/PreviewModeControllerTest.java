@@ -211,4 +211,16 @@ public class PreviewModeControllerTest {
         assertEquals(Boolean.TRUE, map.get("right"));
         assertEquals(Arrays.asList("front", "back"), PreviewModeController.hiddenKeysFromMask(modeEMask));
     }
+
+    @Test
+    public void modeAExitDeferralAvoidsPrematureMaskAndDuplicateRebind() {
+        assertTrue(PreviewModeController.shouldDeferVisibilityMaskForModeAExit(false, true));
+        assertFalse(PreviewModeController.shouldDeferVisibilityMaskForModeAExit(true, true));
+        assertFalse(PreviewModeController.shouldDeferVisibilityMaskForModeAExit(false, false));
+
+        assertFalse(PreviewModeController.shouldScheduleExtraModeAExitRebind(true, PreviewMode.MODE_B, true));
+        assertTrue(PreviewModeController.shouldScheduleExtraModeAExitRebind(true, PreviewMode.MODE_B, false));
+        assertFalse(PreviewModeController.shouldScheduleExtraModeAExitRebind(true, PreviewMode.MODE_A, false));
+        assertFalse(PreviewModeController.shouldScheduleExtraModeAExitRebind(false, PreviewMode.MODE_B, false));
+    }
 }

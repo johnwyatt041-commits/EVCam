@@ -263,20 +263,35 @@ public class SurroundCalibrationAndGuidanceTest {
             assertArrayEquals(jCam.distortion, bCam.distortion, 1e-6);
         }
 
-        // Non-centered calibration.json must infer negative birdCenterOffsetYCm matching DEFAULT_BIRD_CENTER_OFFSET_Y_CM
-        assertEquals(SurroundCalibrationProfile.DEFAULT_BIRD_CENTER_OFFSET_Y_CM,
-                parsedJson.birdCenterOffsetYCm, 1.0);
+        // Centered real-car E5 calibration.json must preserve birdCenterOffsetYCm == 0.0
+        assertEquals(0.0, parsedJson.birdCenterOffsetYCm, 1e-4);
+        assertEquals(0.0, builtIn.birdCenterOffsetYCm, 1e-4);
         String exportedJson = SurroundCalibrationManager.exportCalibrationJson(parsedJson);
         SurroundCalibrationProfile reparsedExport = SurroundCalibrationManager.parseCalibrationJson(
                 exportedJson, 206, 530, 0);
         assertEquals(parsedJson.birdCenterOffsetYCm, reparsedExport.birdCenterOffsetYCm, 1e-4);
 
+        // Legacy non-centered calibration.json must still infer negative birdCenterOffsetYCm (~ -142.4 cm)
+        String legacyUncenteredJson = "{\n"
+                + "  \"cameras\": {\n"
+                + "    \"front\": {\"fx\": 318.0, \"fy\": 318.0, \"cx\": 640.0, \"cy\": 400.0, \"distortion\": [0.13, -0.04, 0.01, -0.002], \"position\": [0.0, 0.8067, 0.655], \"world_to_camera_rotation\": [[1,0,0],[0,-0.42,-0.907],[0,0.907,-0.42]]},\n"
+                + "    \"rear\": {\"fx\": 318.0, \"fy\": 318.0, \"cx\": 640.0, \"cy\": 400.0, \"distortion\": [0.13, -0.04, 0.01, -0.002], \"position\": [0.0, -3.6549, 0.992], \"world_to_camera_rotation\": [[-1,0,0],[0,0.462,-0.887],[0,-0.887,-0.462]]},\n"
+                + "    \"left\": {\"fx\": 318.0, \"fy\": 318.0, \"cx\": 640.0, \"cy\": 400.0, \"distortion\": [0.13, -0.04, 0.01, -0.002], \"position\": [-1.03, -0.925, 1.083], \"world_to_camera_rotation\": [[0,1,0],[0.745,0,-0.666],[-0.666,0,-0.745]]},\n"
+                + "    \"right\": {\"fx\": 318.0, \"fy\": 318.0, \"cx\": 640.0, \"cy\": 400.0, \"distortion\": [0.13, -0.04, 0.01, -0.002], \"position\": [1.015, -0.955, 1.082], \"world_to_camera_rotation\": [[0,-1,0],[-0.702,0,-0.712],[0.712,0,-0.702]]}\n"
+                + "  }\n"
+                + "}";
+        SurroundCalibrationProfile legacyParsed = SurroundCalibrationManager.parseCalibrationJson(
+                legacyUncenteredJson, 206, 530, 0);
+        assertEquals(-142.4, legacyParsed.birdCenterOffsetYCm, 1.0);
+
         byte[] birdBytes = Files.readAllBytes(birdFile.toPath());
         GridMeshData birdMeshFromJsonOffset = SurroundMeshBuilder.parseBirdMeshBinary(
                 birdBytes, parsedJson.birdCenterOffsetYCm);
         assertNotNull(birdMeshFromJsonOffset);
+        int jsonUniqueVerts = birdMeshFromJsonOffset.vertices.length / SurroundMeshBuilder.BIRD_FLOATS_PER_VERTEX;
+        assertTrue(jsonUniqueVerts > 10000 && jsonUniqueVerts <= 32767);
         boolean checkedParsedJsonFrontMatch = false;
-        for (int i = 0; i < 14732; i++) {
+        for (int i = 0; i < jsonUniqueVerts; i++) {
             int base = i * SurroundMeshBuilder.BIRD_FLOATS_PER_VERTEX;
             float wx = birdMeshFromJsonOffset.vertices[base];
             float wy = birdMeshFromJsonOffset.vertices[base + 1];
@@ -296,17 +311,18 @@ public class SurroundCalibrationAndGuidanceTest {
                 checkedParsedJsonFrontMatch);
 
         GridMeshData birdMesh = SurroundMeshBuilder.parseBirdMeshBinary(
-                birdBytes, SurroundCalibrationProfile.DEFAULT_BIRD_CENTER_OFFSET_Y_CM);
+                birdBytes, builtIn.birdCenterOffsetYCm);
         assertNotNull(birdMesh);
         assertEquals(82872, birdMesh.indices.length);
-        assertEquals(14732 * SurroundMeshBuilder.BIRD_FLOATS_PER_VERTEX, birdMesh.vertices.length);
+        int uniqueVerts = birdMesh.vertices.length / SurroundMeshBuilder.BIRD_FLOATS_PER_VERTEX;
+        assertTrue(uniqueVerts > 10000 && uniqueVerts <= 32767);
         for (short idx : birdMesh.indices) {
-            assertTrue(idx >= 0 && idx < 14732);
+            assertTrue(idx >= 0 && idx < uniqueVerts);
         }
 
         // Verify a single-camera front ground vertex in bird.mesh matches CameraCalibration.projectWorldToUv
         boolean checkedFrontMatch = false;
-        for (int i = 0; i < 14732; i++) {
+        for (int i = 0; i < uniqueVerts; i++) {
             int base = i * SurroundMeshBuilder.BIRD_FLOATS_PER_VERTEX;
             float wx = birdMesh.vertices[base];
             float wy = birdMesh.vertices[base + 1];
@@ -569,7 +585,7 @@ public class SurroundCalibrationAndGuidanceTest {
         File assetDir = resolveAssetDir("src/main/assets/surround/default", "app/src/main/assets/surround/default");
         GridMeshData baseBird = SurroundMeshBuilder.parseBirdMeshBinary(
                 Files.readAllBytes(new File(assetDir, "bird.mesh").toPath()),
-                SurroundCalibrationProfile.DEFAULT_BIRD_CENTER_OFFSET_Y_CM);
+                base.birdCenterOffsetYCm);
         assertNotNull(baseBird);
 
         SurroundCalibrationProfile tuned = adj.applyToProfile(base);
@@ -608,10 +624,10 @@ public class SurroundCalibrationAndGuidanceTest {
         SurroundCalibrationProfile refProfile = SurroundCalibrationManager.createBuiltInE5Profile(206, 530, 0);
         double birdOffsetYCm = SurroundCalibrationProfile.DEFAULT_BIRD_CENTER_OFFSET_Y_CM;
         double[][] refRvecs = {
-                {2.0047062942946026, 0.01233817150697631, -0.00817919985530552},
-                {-0.015264409444235247, 2.6844161057687024, -1.6286187772113236},
-                {1.8056369136002137, 1.8004553392443894, -0.7082604364473017},
-                {1.746858692861991, -1.76243049024881, 0.7325385786179394}
+                {1.741485313283, 0.01936683222, -0.006350234237},
+                {-0.036989252334, 2.775717487754, -1.442249732115},
+                {1.744375361186, 1.728794319528, -0.762608256293},
+                {1.757222848887, -1.723575517912, 0.754276099382}
         };
         String[] keys = {"front", "back", "left", "right"};
         byte[] paramBytes = new byte[SurroundFactoryCalibrationParser.PARAM_FILE_BYTES];

@@ -601,7 +601,7 @@ public final class SurroundMeshBuilder {
         double cy = cam != null ? cam.cy : 400.0;
         double xi = cam != null ? cam.xi : (rear ? 1.041836 : 1.007645);
         double[] dist = cam != null ? cam.distortion : new double[]{
-                0.129996832562922, -0.041928332298147, 0.014005468157064, -0.002599688315656
+                0.109958, -0.022229, 0.007293, -0.001709
         };
 
         int vIdx = 0;

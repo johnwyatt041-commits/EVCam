@@ -122,6 +122,13 @@ public class SingleCamera {
 
     private long lastFrameTimestampMs = 0;
     private volatile long lastPreviewFrameTimestampMs = 0L;
+    private volatile long lastPreviewRenderedTimestampMs = 0L;
+    private volatile long previewRepeatingEnabledAtMs = 0L;
+    private long lastPreviewFreezeRecoveryMs = 0L;
+    private int previewFreezeRecoveryCount = 0;
+    static final long PREVIEW_FREEZE_TIMEOUT_MS = 3000L;
+    static final long MIN_PREVIEW_FREEZE_RECOVERY_INTERVAL_MS = 3000L;
+    static final int MAX_PREVIEW_FREEZE_RECOVERIES = 2;
     private long lastStallRecoveryMs = 0;
     private int stallRecoveryLevel = 0;
     private Runnable healthCheckRunnable;
@@ -171,6 +178,8 @@ public class SingleCamera {
         sessionConfiguringSurfaces.clear();
         sessionPreviewSurface = null;
         sessionPreviewInRepeating = false;
+        previewRepeatingEnabledAtMs = 0L;
+        previewFreezeRecoveryCount = 0;
         sessionPreviewSurfaceDead = false;
         activePreviewPrimarySurface = null;
         activePreviewPrimaryAbandoned = false;
@@ -443,6 +452,57 @@ public class SingleCamera {
     int getPendingReleasePreviewSurfaceCountForTest() {
         synchronized (sessionLock) {
             return pendingReleasePreviewSurfaces.size();
+        }
+    }
+
+    void setPreviewSizeForTest(Size size) {
+        this.previewSize = size;
+    }
+
+    void setPreviewFreezeStateForTest(long enabledAtMs, long lastRenderedMs) {
+        this.previewRepeatingEnabledAtMs = enabledAtMs;
+        this.lastPreviewRenderedTimestampMs = lastRenderedMs;
+    }
+
+    int getPreviewFreezeRecoveryCountForTest() {
+        return previewFreezeRecoveryCount;
+    }
+
+    public void onPreviewSurfaceFrameRendered(SurfaceTexture updatedTexture) {
+        if (updatedTexture == null) {
+            return;
+        }
+        SurfaceTexture activeSt = this.previewSurfaceTexture;
+        if (activeSt != null && activeSt != updatedTexture) {
+            return;
+        }
+        if (activeSt == null) {
+            TextureView tv = this.textureView;
+            if (tv == null || !tv.isAvailable() || tv.getSurfaceTexture() != updatedTexture) {
+                return;
+            }
+        }
+        lastPreviewRenderedTimestampMs = System.currentTimeMillis();
+        previewFreezeRecoveryCount = 0;
+    }
+
+    private void syncPreviewSurfaceTextureBufferSize() {
+        Size size = this.previewSize;
+        if (size == null) {
+            return;
+        }
+        SurfaceTexture st = this.previewSurfaceTexture;
+        if (st == null) {
+            TextureView tv = this.textureView;
+            if (tv != null && tv.isAvailable()) {
+                st = tv.getSurfaceTexture();
+            }
+        }
+        if (st != null) {
+            try {
+                st.setDefaultBufferSize(size.getWidth(), size.getHeight());
+            } catch (Exception ignored) {
+            }
         }
     }
 
@@ -1191,6 +1251,7 @@ public class SingleCamera {
                         if (backgroundHandler != null) {
                             backgroundHandler.removeCallbacks(recreateSessionRunnable);
                             backgroundHandler.removeCallbacks(recordingRepeatingSyncRunnable);
+                            backgroundHandler.removeCallbacks(dynamicPreviewAttachRunnable);
                             backgroundHandler.post(detachPrimaryAction);
                         } else {
                             detachPrimaryAction.run();
@@ -1204,6 +1265,7 @@ public class SingleCamera {
                         if (backgroundHandler != null) {
                             backgroundHandler.removeCallbacks(recreateSessionRunnable);
                             backgroundHandler.removeCallbacks(recordingRepeatingSyncRunnable);
+                            backgroundHandler.removeCallbacks(dynamicPreviewAttachRunnable);
                             backgroundHandler.post(dynamicRemoveAction);
                         } else {
                             dynamicRemoveAction.run();
@@ -1275,6 +1337,8 @@ public class SingleCamera {
                 captureSession.stopRepeating();
                 synchronized (sessionLock) {
                     sessionPreviewInRepeating = false;
+                    previewRepeatingEnabledAtMs = 0L;
+                    previewFreezeRecoveryCount = 0;
                 }
                 AppLog.d(TAG, "Camera " + cameraId + " paused recording surface (stopped repeating request)");
             } catch (CameraAccessException e) {
@@ -1651,6 +1715,7 @@ public class SingleCamera {
                 }
             } else {
                 stallRecoveryLevel = 0;
+                checkAndRecoverFrozenPreviewIfNeeded(now);
             }
             Runnable next = healthCheckRunnable;
             if (next != null) {
@@ -1666,6 +1731,56 @@ public class SingleCamera {
         }
         healthCheckRunnable = null;
         stallRecoveryLevel = 0;
+        previewRepeatingEnabledAtMs = 0L;
+        previewFreezeRecoveryCount = 0;
+    }
+
+    boolean checkAndRecoverFrozenPreviewIfNeeded(long now) {
+        if (!mainPreviewEnabled || !sessionPreviewInRepeating || singleOutputMode) {
+            return false;
+        }
+        TextureView tv = this.textureView;
+        if (tv == null || !tv.isAvailable() || !tv.isShown()) {
+            return false;
+        }
+        long enabledAt = this.previewRepeatingEnabledAtMs;
+        if (enabledAt <= 0L || (now - enabledAt) < PREVIEW_FREEZE_TIMEOUT_MS) {
+            return false;
+        }
+        long lastRendered = this.lastPreviewRenderedTimestampMs;
+        boolean frozen = lastRendered < enabledAt || (now - lastRendered) > PREVIEW_FREEZE_TIMEOUT_MS;
+        if (!frozen) {
+            previewFreezeRecoveryCount = 0;
+            return false;
+        }
+        if (previewFreezeRecoveryCount >= MAX_PREVIEW_FREEZE_RECOVERIES) {
+            return false;
+        }
+        if (lastPreviewFreezeRecoveryMs != 0L
+                && (now - lastPreviewFreezeRecoveryMs) < MIN_PREVIEW_FREEZE_RECOVERY_INTERVAL_MS) {
+            return false;
+        }
+        lastPreviewFreezeRecoveryMs = now;
+        if (previewFreezeRecoveryCount == 0) {
+            previewFreezeRecoveryCount = 1;
+            AppLog.w(TAG, "Camera " + cameraId + " preview surface frozen ("
+                    + (now - Math.max(enabledAt, lastRendered))
+                    + "ms since last TextureView update), refreshing repeating targets");
+            if (!applyActiveRepeatingTargets("preview-freeze-refresh")) {
+                previewFreezeRecoveryCount = MAX_PREVIEW_FREEZE_RECOVERIES;
+                AppLog.w(TAG, "Camera " + cameraId + " preview freeze repeating refresh failed, rebuilding preview session");
+                clearPreviewSurface();
+                recreateSession(true);
+            }
+            return true;
+        }
+        previewFreezeRecoveryCount++;
+        AppLog.w(TAG, "Camera " + cameraId + " preview surface still frozen ("
+                + (now - Math.max(enabledAt, lastRendered))
+                + "ms), rebuilding preview session with fresh Surface");
+        clearPreviewSurface();
+        recreateSession(true);
+        return true;
     }
 
     public long getLastFrameTimestampMs() {
@@ -2396,6 +2511,9 @@ public class SingleCamera {
         }
 
         try {
+            if (includedPreview) {
+                syncPreviewSurfaceTextureBufferSize();
+            }
             CaptureRequest.Builder builder = createBaseCaptureRequestBuilder(device, false);
             for (Surface target : targets) {
                 builder.addTarget(target);
@@ -2405,8 +2523,22 @@ public class SingleCamera {
                 if (this.captureSession != session) {
                     return false;
                 }
+                boolean wasPreviewInRepeating = this.sessionPreviewInRepeating;
                 this.currentRequestBuilder = builder;
                 this.sessionPreviewInRepeating = includedPreview;
+                if (includedPreview) {
+                    if (!wasPreviewInRepeating
+                            || "dynamic-remove-post-update".equals(reason)
+                            || "preview-freeze-refresh".equals(reason)) {
+                        this.previewRepeatingEnabledAtMs = System.currentTimeMillis();
+                    }
+                    if (!wasPreviewInRepeating) {
+                        this.previewFreezeRecoveryCount = 0;
+                    }
+                } else {
+                    this.previewRepeatingEnabledAtMs = 0L;
+                    this.previewFreezeRecoveryCount = 0;
+                }
             }
             AppLog.d(TAG, "Camera " + cameraId + " updated repeating targets (" + reason
                     + "): targets=" + targets.size() + ", previewInRepeating=" + includedPreview);
@@ -2837,6 +2969,8 @@ public class SingleCamera {
                         }
                         sessionPreviewSurfaceDead = previewDead;
                         sessionPreviewInRepeating = previewActive;
+                        previewRepeatingEnabledAtMs = previewActive ? System.currentTimeMillis() : 0L;
+                        previewFreezeRecoveryCount = 0;
                         currentRequestBuilder = previewRequestBuilder;
                         keptTargetCount = kept;
                     }
@@ -3235,6 +3369,8 @@ public class SingleCamera {
                 captureSession.stopRepeating();
                 synchronized (sessionLock) {
                     sessionPreviewInRepeating = false;
+                    previewRepeatingEnabledAtMs = 0L;
+                    previewFreezeRecoveryCount = 0;
                 }
                 AppLog.d(TAG, "Camera " + cameraId + " stopRepeating (surface about to be removed)");
             } catch (Exception e) {
@@ -3509,12 +3645,19 @@ public class SingleCamera {
             expectedConfig.removeSurface(surface);
             removedLocally = true;
             expectedSession.updateOutputConfiguration(expectedConfig);
+            final boolean refreshRepeating;
             synchronized (sessionLock) {
                 if (this.captureSession == expectedSession && this.activePreviewConfig == expectedConfig) {
                     sessionConfiguredSurfaces.remove(surface);
+                    refreshRepeating = !isConfiguring && !isSessionClosing;
+                } else {
+                    refreshRepeating = false;
                 }
             }
             AppLog.d(TAG, "Camera " + cameraId + " dynamic surface REMOVE succeeded");
+            if (refreshRepeating && !applyActiveRepeatingTargets("dynamic-remove-post-update")) {
+                AppLog.w(TAG, "Camera " + cameraId + " failed to refresh repeating targets after dynamic surface remove");
+            }
             return true;
         } catch (Exception e) {
             if (removedLocally) {
@@ -3582,12 +3725,19 @@ public class SingleCamera {
             previewConfig.removeSurface(surface);
             removedLocally = true;
             session.updateOutputConfiguration(previewConfig);
+            final boolean refreshRepeating;
             synchronized (sessionLock) {
                 if (this.captureSession == session && this.activePreviewConfig == previewConfig) {
                     sessionConfiguredSurfaces.remove(surface);
+                    refreshRepeating = !isConfiguring && !isSessionClosing;
+                } else {
+                    refreshRepeating = false;
                 }
             }
             AppLog.d(TAG, "Camera " + cameraId + " dynamic surface REMOVE succeeded");
+            if (refreshRepeating && !applyActiveRepeatingTargets("dynamic-remove-post-update")) {
+                AppLog.w(TAG, "Camera " + cameraId + " failed to refresh repeating targets after dynamic surface remove");
+            }
             return true;
         } catch (Exception e) {
             if (removedLocally) {

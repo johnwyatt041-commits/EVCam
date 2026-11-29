@@ -355,7 +355,9 @@ public class RecorderSettingsFragment extends Fragment {
         screenOffRecordingSwitch.setOnCheckedChangeListener((buttonView, isChecked) -> {
             if (getContext() != null && appConfig != null) {
                 appConfig.setScreenOffRecordingEnabled(isChecked);
-                String message = isChecked ? "息屏录制已启用，息屏时将继续录制" : "息屏录制已禁用，息屏10秒后将自动停止录制";
+                String message = isChecked
+                        ? "息屏录制已启用，息屏时将继续录制"
+                        : "息屏录制已禁用，息屏后将自动停止录制并安全封口保存";
                 Toast.makeText(getContext(), message, Toast.LENGTH_SHORT).show();
                 AppLog.d("SettingsFragment", message);
             }
@@ -751,11 +753,11 @@ public class RecorderSettingsFragment extends Fragment {
 
     /**
      * 更新息屏录制开关的可见性
-     * 仅当启动自动录制开启时才显示
+     * 无论是车辆规则自动录制、启动自动录制还是手动录制，均受该开关控制，因此常驻显示
      */
     private void updateScreenOffRecordingVisibility(boolean autoStartRecordingEnabled) {
         if (screenOffRecordingLayout != null) {
-            screenOffRecordingLayout.setVisibility(autoStartRecordingEnabled ? View.VISIBLE : View.GONE);
+            screenOffRecordingLayout.setVisibility(View.VISIBLE);
         }
     }
 
@@ -3133,12 +3135,43 @@ public class RecorderSettingsFragment extends Fragment {
             spAction.setSelection(existing.action.ordinal());
         }
 
-        androidx.appcompat.app.AlertDialog dialog = new MaterialAlertDialogBuilder(ctx, R.style.Theme_Cam_MaterialAlertDialog)
+        MaterialAlertDialogBuilder builder = new MaterialAlertDialogBuilder(ctx, R.style.Theme_Cam_MaterialAlertDialog)
                 .setTitle(existing == null ? "添加车辆触发规则" : "编辑车辆触发规则")
                 .setView(scroll)
                 .setPositiveButton("保存", null)
-                .setNegativeButton("取消", null)
-                .create();
+                .setNegativeButton("取消", null);
+        if (existing == null) {
+            builder.setNeutralButton("预设: P挡10秒停录", (d, which) -> {
+                String presetId = "preset_park_stop_10s";
+                VehicleTriggerRule presetRule = new VehicleTriggerRule(
+                        presetId,
+                        "P挡10秒自动停录",
+                        true,
+                        new VehicleRuleCondition(VehicleRuleSignal.GEAR, RuleComparison.EQUALS, VehicleRuleSignal.GEAR_PARK),
+                        null,
+                        ConditionLogic.AND,
+                        10,
+                        RuleAction.STOP
+                );
+                List<VehicleTriggerRule> all = new ArrayList<>(appConfig.getVehicleTriggerRules());
+                boolean replaced = false;
+                for (int i = 0; i < all.size(); i++) {
+                    if (presetId.equals(all.get(i).id)) {
+                        all.set(i, presetRule);
+                        replaced = true;
+                        break;
+                    }
+                }
+                if (!replaced) {
+                    all.add(presetRule);
+                }
+                appConfig.setVehicleTriggerRules(all);
+                refreshVehicleRulesList();
+                syncAutomationAfterSettingsChange(ctx);
+                Toast.makeText(ctx, "已添加预设规则：挂入 P 挡持续 10 秒自动停录", Toast.LENGTH_SHORT).show();
+            });
+        }
+        androidx.appcompat.app.AlertDialog dialog = builder.create();
         dialog.show();
 
         dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener(v -> {

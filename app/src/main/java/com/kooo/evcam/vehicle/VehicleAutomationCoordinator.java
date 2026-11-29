@@ -15,6 +15,7 @@ import com.kooo.evcam.BlindSpotService;
 import com.kooo.evcam.WakeUpHelper;
 import com.kooo.evcam.camera.CameraManagerHolder;
 import com.kooo.evcam.camera.MultiCameraManager;
+import com.kooo.evcam.camera.RecordingShutdownGuard;
 import com.kooo.evcam.lifecycle.AppLifecycleState;
 import com.kooo.evcam.vehicle.rule.RuleAction;
 import com.kooo.evcam.vehicle.rule.VehicleRuleEngine;
@@ -256,6 +257,7 @@ public final class VehicleAutomationCoordinator {
     private volatile long lastSignalDiagLogUptimeMs = 0L;
     @NonNull
     private volatile VehicleSignalSnapshot.Gear lastLoggedGear = VehicleSignalSnapshot.Gear.UNKNOWN;
+    private volatile int lastLoggedDoorFl = -2;
     @Nullable
     private RecordingVehicleSource.Lease signalLease;
 
@@ -355,6 +357,7 @@ public final class VehicleAutomationCoordinator {
     public synchronized void stop() {
         started = false;
         lastLoggedGear = VehicleSignalSnapshot.Gear.UNKNOWN;
+        lastLoggedDoorFl = -2;
         mainHandler.removeCallbacks(ruleDelayTickRunnable);
         VehicleSignalHub.getInstance().removeListener(hubListener);
         if (signalLease != null) {
@@ -449,8 +452,16 @@ public final class VehicleAutomationCoordinator {
             long now = SystemClock.uptimeMillis();
             if (now - lastSignalDiagLogUptimeMs >= 15_000L) {
                 lastSignalDiagLogUptimeMs = now;
-                AppLog.d(TAG, "信号心跳: gear=" + snapshot.gear + ", speed=" + snapshot.speedKmh);
+                AppLog.d(TAG, "信号心跳: gear=" + snapshot.gear + ", speed=" + snapshot.speedKmh
+                        + ", doorFl=" + snapshot.doorFl);
             }
+        }
+        if (snapshot.doorFl != lastLoggedDoorFl) {
+            if (!(lastLoggedDoorFl == -2 && snapshot.doorFl == -1)) {
+                AppLog.i(TAG, "主驾车门状态变化: " + lastLoggedDoorFl + " -> " + snapshot.doorFl
+                        + ", gear=" + snapshot.gear + ", speed=" + snapshot.speedKmh + "km/h");
+            }
+            lastLoggedDoorFl = snapshot.doorFl;
         }
         gearPopupCoordinator.onSnapshot(snapshot);
         reversePreviewCoordinator.onSnapshot(snapshot);
@@ -480,6 +491,11 @@ public final class VehicleAutomationCoordinator {
 
         switch (event.action) {
             case START:
+                if (!RecordingShutdownGuard.shouldAllowAutomationStartRecording(
+                        isScreenInteractiveOnContext(ctx), config.isScreenOffRecordingEnabled())) {
+                    AppLog.i(TAG, "屏幕已关闭且未开启息屏录制，跳过规则自动开录: " + reason);
+                    break;
+                }
                 if (host != null) {
                     host.startRecordingForAutomation(reason);
                 } else if (WakeUpHelper.hasOverlayPermission(ctx)) {
@@ -550,6 +566,11 @@ public final class VehicleAutomationCoordinator {
                 }
                 break;
         }
+    }
+
+    private static boolean isScreenInteractiveOnContext(@NonNull Context ctx) {
+        PowerManager pm = (PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
+        return pm == null || pm.isInteractive();
     }
 
     private static void stopAndReleaseWithoutUi() {

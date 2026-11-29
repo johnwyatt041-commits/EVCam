@@ -817,7 +817,7 @@ public class SurroundCalibrationLiveFragment extends Fragment implements UiTheme
         CameraOffset offset = adj.getCamera(selectedExtrinsicCam);
 
         if (tvExtrinsicSummary != null) {
-            String slotTitle = AppConfig.SURROUND_CALIBRATION_E5_CUSTOM.equals(slot) ? "本地导入方案" : "内置方案（星舰7）";
+            String slotTitle = AppConfig.SURROUND_CALIBRATION_E5_CUSTOM.equals(slot) ? "本地导入方案" : "内置方案（银河 E5 实车）";
             int tunedCount = adj.countNonZeroCameras();
             tvExtrinsicSummary.setText(tunedCount > 0
                     ? String.format(Locale.US, "当前编辑槽：%s（已微调 %d 路镜头；切换方案自动保留）", slotTitle, tunedCount)

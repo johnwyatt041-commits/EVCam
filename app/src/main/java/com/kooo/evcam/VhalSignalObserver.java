@@ -163,6 +163,10 @@ public class VhalSignalObserver {
     private int lastLoggedGearArea = 0;
     private int lastLoggedGearAvail = Integer.MIN_VALUE;
     private Integer lastLoggedGearIntVal = null;
+    private long lastDoorDiagUptimeMs = 0L;
+    private int lastLoggedDoorArea = Integer.MIN_VALUE;
+    private int lastLoggedDoorAvail = Integer.MIN_VALUE;
+    private Integer lastLoggedDoorIntVal = null;
 
          // 副驾门
       // 左后门
@@ -731,6 +735,12 @@ public class VhalSignalObserver {
                 case VhalNative.EVT_SPEED:
                     currentSpeed = Float.intBitsToFloat(p1);
                     break;
+                case VhalNative.EVT_DOOR_OPEN:
+                case VhalNative.EVT_DOOR_CLOSE:
+                    AppLog.i(TAG, "VHAL native 车门事件: type="
+                            + (type == VhalNative.EVT_DOOR_OPEN ? "OPEN" : "CLOSE")
+                            + ", pos=" + p1 + ", p2=" + p2);
+                    break;
             }
         }
     }
@@ -766,7 +776,24 @@ public class VhalSignalObserver {
                                     + ", area=" + areaId
                                     + ", avail=" + availability
                                     + ", raw=" + intValue
-                                    + ", parsed=" + decoded);
+                                    + ", parsed=" + decoded
+                                    + ", ts=" + timestamp);
+                        }
+                    } else if (category == com.kooo.evcam.vehicle.VehicleSignalCategory.DOORS) {
+                        boolean changed = areaId != lastLoggedDoorArea
+                                || availability != lastLoggedDoorAvail
+                                || !java.util.Objects.equals(intValue, lastLoggedDoorIntVal);
+                        if (changed || nowUptime - lastDoorDiagUptimeMs >= 10_000L) {
+                            lastDoorDiagUptimeMs = nowUptime;
+                            lastLoggedDoorArea = areaId;
+                            lastLoggedDoorAvail = availability;
+                            lastLoggedDoorIntVal = intValue;
+                            AppLog.i(TAG, "VHAL 车门诊断: prop="
+                                    + com.kooo.evcam.vehicle.VehicleSignalCategory.formatPropertyId(propId)
+                                    + ", area=" + areaId
+                                    + ", avail=" + availability
+                                    + ", raw=" + intValue
+                                    + ", ts=" + timestamp);
                         }
                     }
                 });

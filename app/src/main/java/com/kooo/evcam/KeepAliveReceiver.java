@@ -6,6 +6,10 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.os.Build;
 
+import com.kooo.evcam.camera.CameraManagerHolder;
+import com.kooo.evcam.camera.MultiCameraManager;
+import com.kooo.evcam.camera.RecordingShutdownGuard;
+
 /**
  * 保活广播接收器（增强版）
  * 
@@ -98,6 +102,13 @@ public class KeepAliveReceiver extends BroadcastReceiver {
                 AppLog.d(TAG, "【电源】电源断开（熄火信号）");
                 ensureServicesRunning(context, "电源断开");
                 break;
+
+            case Intent.ACTION_SHUTDOWN:
+            case RecordingShutdownGuard.ACTION_QUICKBOOT_POWEROFF:
+            case RecordingShutdownGuard.ACTION_HTC_QUICKBOOT_POWEROFF:
+                AppLog.w(TAG, "【关机】收到系统关机广播，执行紧急停录封口: " + action);
+                finalizeActiveRecording(context, "KeepAliveReceiver收到关机广播: " + action);
+                return;
                 
             case Intent.ACTION_BATTERY_CHANGED:
                 // 电池状态变化频繁，静默处理
@@ -142,18 +153,11 @@ public class KeepAliveReceiver extends BroadcastReceiver {
                 break;
                 
             case Intent.ACTION_MEDIA_UNMOUNTED:
-                AppLog.d(TAG, "【存储】存储已卸载");
-                ensureServicesRunning(context, "存储卸载");
-                break;
-                
             case Intent.ACTION_MEDIA_REMOVED:
-                AppLog.d(TAG, "【存储】存储已移除");
-                ensureServicesRunning(context, "存储移除");
-                break;
-                
             case Intent.ACTION_MEDIA_EJECT:
-                AppLog.d(TAG, "【存储】存储弹出请求");
-                ensureServicesRunning(context, "存储弹出");
+            case Intent.ACTION_MEDIA_BAD_REMOVAL:
+                AppLog.d(TAG, "【存储】收到存储移除/卸载广播: " + action);
+                handleStorageRemoval(context, intent, action);
                 break;
                 
             case "android.hardware.usb.action.USB_DEVICE_ATTACHED":
@@ -394,6 +398,34 @@ public class KeepAliveReceiver extends BroadcastReceiver {
             context.sendBroadcast(intent);
         } catch (Exception e) {
             AppLog.e(TAG, "发送保活检查广播失败: " + e.getMessage(), e);
+        }
+    }
+
+    private void handleStorageRemoval(Context context, Intent intent, String action) {
+        String eventPath = intent.getData() != null ? intent.getData().getPath() : null;
+        MultiCameraManager manager = CameraManagerHolder.getInstance().getCameraManager();
+        String activePath = manager != null
+                ? manager.getActiveRecordingDirPath()
+                : StorageHelper.getVideoDir(context).getAbsolutePath();
+        boolean usingExternal = new AppConfig(context).isUsingExternalSdCard();
+        if (RecordingShutdownGuard.shouldStopRecordingOnStorageEvent(
+                action, eventPath, activePath, usingExternal)) {
+            finalizeActiveRecording(context, "KeepAliveReceiver存储卸载: " + action + " (" + eventPath + ")");
+        }
+    }
+
+    private void finalizeActiveRecording(Context context, String reason) {
+        MainActivity activity = MainActivity.getInstance();
+        if (activity != null) {
+            activity.handleEmergencyRecordingFinalize(reason);
+            return;
+        }
+        MultiCameraManager manager = CameraManagerHolder.getInstance().getCameraManager();
+        if (manager != null && (manager.isRecording() || manager.isPreparingRecording())) {
+            AppLog.w(TAG, "无界面紧急停录封口: " + reason);
+            manager.stopRecordingBlocking(true, RecordingShutdownGuard.EMERGENCY_STOP_WAIT_TIMEOUT_MS);
+            manager.closeAllCameras();
+            AppLog.saveToPersistentLog(context);
         }
     }
 }

@@ -839,7 +839,7 @@
                     android:padding="16dp"
                     android:background="@drawable/ui_card"
                     android:layout_marginBottom="16dp"
-                    android:visibility="gone">
+                    android:visibility="visible">
                     <LinearLayout
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
@@ -855,7 +855,7 @@
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="开启后息屏时继续录制；关闭后息屏10秒自动停止录制，亮屏10秒后恢复"
+                            android:text="开启后锁车息屏继续录制；关闭后息屏 2 秒自动停止录制并安全封口保存（防止遗留损坏碎片）"
                             android:textColor="@color/text_secondary"
                             android:textSize="15sp"
                             android:layout_marginTop="4dp" />

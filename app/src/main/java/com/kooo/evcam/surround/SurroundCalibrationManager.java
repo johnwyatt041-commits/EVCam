@@ -42,8 +42,8 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
 /**
- * 银河 E5 360 标定档案工厂与本地 E5 标定 JSON/ZIP 校验导入器（完全离线，无领克 08、无云端依赖）。
- * 默认内置标定采用星舰7（avm_calib_res）四路 OpenCV 鱼眼多项式实测标定参数与网格。
+ * 银河 E5 360 环视标定档案工厂与本地 E5 标定 JSON/ZIP 校验导入器（完全离线，无领克 08、无云端依赖）。
+ * 默认内置标定采用银河 E5（E245）实车 PCP_CALIB EOL 四路 OpenCV 鱼眼多项式标定参数与网格。
  */
 public final class SurroundCalibrationManager {
 
@@ -58,13 +58,6 @@ public final class SurroundCalibrationManager {
     public static final String CUSTOM_BIRD_MESH_FILE_NAME = "custom_bird.mesh";
     public static final String CUSTOM_FRONT_WHEELS_MESH_FILE_NAME = "custom_front_wheels.mesh";
     public static final String CUSTOM_REAR_WHEELS_MESH_FILE_NAME = "custom_rear_wheels.mesh";
-
-    private static final double[] BUILTIN_DISTORTION = {
-            0.129996832562922,
-            -0.041928332298147,
-            0.014005468157064,
-            -0.002599688315656
-    };
 
     public static final class ImportResult {
         public final boolean success;
@@ -97,57 +90,62 @@ public final class SurroundCalibrationManager {
     private SurroundCalibrationManager() {
     }
 
-    /** 构造默认内置标定档案（采用星舰7 avm_calib_res 四路 OpenCV 鱼眼多项式标定参数，以车体中心为原点）。 */
+    /** 构造默认内置标定档案（采用银河 E5 E245 实车 PCP_CALIB EOL 四路 OpenCV 鱼眼多项式标定参数，已以车体中心为原点）。 */
     @NonNull
     public static SurroundCalibrationProfile createBuiltInE5Profile(int groundWidthCm,
                                                                      int groundLengthCm,
                                                                      int groundFrontExtensionCm) {
-        double yShiftCm = -SurroundCalibrationProfile.DEFAULT_BIRD_CENTER_OFFSET_Y_CM; // +143.0 cm
         Map<String, CameraCalibration> map = new LinkedHashMap<>(4);
         map.put("front", new CameraCalibration(
                 "front",
-                -0.004356377853284801 * 100.0,
-                0.8067030902515822 * 100.0 + yShiftCm,
-                0.6552500377332486 * 100.0,
-                new double[]{0.9999225522745963, 0.01244366610333551, -0.00021125000828116445},
-                new double[]{0.005040253643994054, -0.42041741779638486, -0.9073168083181442},
-                new double[]{-0.011379160595646087, 0.9072454739414955, -0.42044757665707844},
-                318.0, 318.0, 640.0, 400.0, 0.0, true, BUILTIN_DISTORTION
+                0.076003304 * 100.0,
+                2.301600098 * 100.0,
+                0.568623993 * 100.0,
+                new double[]{0.999839769549, 0.016602538493, 0.006692603627},
+                new double[]{0.009416264598, -0.169834215081, -0.98542766013},
+                new double[]{-0.015223967575, 0.985332783938, -0.169963336363},
+                318.294006, 318.196991, 643.125977, 401.372009, 0.0, true,
+                new double[]{0.109958, -0.022229, 0.007293, -0.001709}
         ));
         map.put("back", new CameraCalibration(
                 "back",
-                0.06420808076605605 * 100.0,
-                -3.6549453245001606 * 100.0 + yShiftCm,
-                0.9919933182890428 * 100.0,
-                new double[]{-0.9999512310686646, -0.007414019843584837, 0.006524399897390958},
-                new double[]{-0.009211257147569272, 0.461871397531451, -0.8868990725466488},
-                new double[]{0.0035620536244558255, -0.8869159173518668, -0.46191716500025526},
-                318.0, 318.0, 640.0, 400.0, 0.0, true, BUILTIN_DISTORTION
+                0.0225488 * 100.0,
+                -2.364340027 * 100.0,
+                0.625639008 * 100.0,
+                new double[]{-0.999631616007, -0.01483929492, 0.022725043572},
+                new double[]{-0.027125359545, 0.574627563726, -0.817965389168},
+                new double[]{-0.000920406779, -0.818280488789, -0.574818401339},
+                317.989014, 317.949005, 641.754028, 396.553009, 0.0, true,
+                new double[]{0.100902, -0.014521, 0.003928, -0.00124}
         ));
         map.put("left", new CameraCalibration(
                 "left",
-                -1.0325600262845192 * 100.0,
-                -0.9257069587489 * 100.0 + yShiftCm,
-                1.0831671161062215 * 100.0,
-                new double[]{-0.004761879637051547, 0.9997887846367982, -0.01999276411095563},
-                new double[]{0.7454485925128783, -0.009777334192937692, -0.6664914100396557},
-                new double[]{-0.6665461127505666, -0.018077329740691594, -0.7452445838290643},
-                318.0, 318.0, 640.0, 400.0, 0.0, true, BUILTIN_DISTORTION
+                -1.004780029 * 100.0,
+                0.562329956 * 100.0,
+                1.105434021 * 100.0,
+                new double[]{0.005592456801, 0.99995438743, -0.00774257623},
+                new double[]{0.679904596452, -0.009479930661, -0.73323929971},
+                new double[]{-0.733279253866, -0.001163604058, -0.679926600358},
+                318.567993, 318.609009, 637.224976, 401.90799, 0.0, true,
+                new double[]{0.105051, -0.016998, 0.005082, -0.001356}
         ));
         map.put("right", new CameraCalibration(
                 "right",
-                1.015017647542593 * 100.0,
-                -0.9552939005459508 * 100.0 + yShiftCm,
-                1.0816068864978858 * 100.0,
-                new double[]{-0.006856468853798758, -0.9999648660297112, -0.004822399925212606},
-                new double[]{-0.7019393136006203, 0.008247575011013697, -0.7121890040770974},
-                new double[]{0.7122037551549044, -0.0014980696310612496, -0.701971200926814},
-                318.0, 318.0, 640.0, 400.0, 0.0, true, BUILTIN_DISTORTION
+                1.0225 * 100.0,
+                0.546589966 * 100.0,
+                1.097515015 * 100.0,
+                new double[]{0.015461764145, -0.999840380253, 0.008952533998},
+                new double[]{-0.685004930294, -0.017114581636, -0.728337378259},
+                new double[]{0.728374340104, 0.005128850833, -0.685160211605},
+                318.29599, 318.084015, 643.111023, 401.510986, 0.0, true,
+                new double[]{0.107643, -0.021172, 0.007373, -0.001796}
         ));
         return new SurroundCalibrationProfile(
                 "银河 E5 内置校准",
                 false,
                 true,
+                false,
+                0.0,
                 groundWidthCm,
                 groundLengthCm,
                 groundFrontExtensionCm,

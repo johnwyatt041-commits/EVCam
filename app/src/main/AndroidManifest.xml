@@ -215,6 +215,10 @@
                 <action android:name="android.intent.action.ACTION_POWER_CONNECTED" />
                 <!-- 电源断开：熄火时触发 -->
                 <action android:name="android.intent.action.ACTION_POWER_DISCONNECTED" />
+                <!-- 系统关机/快速关机：紧急封口正在录制的视频 -->
+                <action android:name="android.intent.action.ACTION_SHUTDOWN" />
+                <action android:name="android.intent.action.QUICKBOOT_POWEROFF" />
+                <action android:name="com.htc.intent.action.QUICKBOOT_POWEROFF" />
                 <!-- 电池状态变化 -->
                 <action android:name="android.intent.action.BATTERY_CHANGED" />
                 <!-- 电量低 -->

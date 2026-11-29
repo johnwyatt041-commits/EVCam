@@ -20,8 +20,8 @@ android {
         applicationId = "com.kooo.evcam"
         minSdk = 28
         targetSdk = 36
-        versionCode = 89
-        versionName = "1.6.6-test-11280205"
+        versionCode = 90
+        versionName = "1.6.6-test-11300040"
         buildConfigField("boolean", "RECORDING_COMPARISON", "true")
 
 

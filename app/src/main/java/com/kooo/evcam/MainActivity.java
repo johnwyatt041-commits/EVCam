@@ -28,6 +28,7 @@ import androidx.fragment.app.FragmentManager;
 import androidx.fragment.app.FragmentTransaction;
 
 import com.kooo.evcam.camera.MultiCameraManager;
+import com.kooo.evcam.camera.RecordingShutdownGuard;
 import com.kooo.evcam.camera.SingleCamera;
 import com.kooo.evcam.FileTransferManager;
 import com.kooo.evcam.StorageHelper;
@@ -198,7 +199,8 @@ public class MainActivity extends AppCompatActivity implements
     private Runnable reopenCameraRunnable;  // 重新打开摄像头的 Runnable
     
     // 息屏录制相关
-    private android.content.BroadcastReceiver screenStateReceiver;  // 屏幕状态广播接收器
+    private android.content.BroadcastReceiver screenStateReceiver;  // 屏幕状态与关机广播接收器
+    private android.content.BroadcastReceiver storageStateReceiver;  // 存储卸载/拔出广播接收器
     private android.content.BroadcastReceiver backgroundCommandReceiver;  // 后台切换广播接收器
     private android.content.BroadcastReceiver toggleRecordingReceiver;  // 录制切换广播接收器（来自悬浮窗）
     private android.os.Handler screenStateHandler;  // 息屏/亮屏延迟处理
@@ -207,9 +209,9 @@ public class MainActivity extends AppCompatActivity implements
     private Runnable screenOffBackgroundRunnable;  // 息屏退后台的延迟任务
     private boolean isScreenOff = false;  // 当前是否息屏
     private boolean wasRecordingBeforeScreenOff = false;  // 息屏前是否正在录制
-    private static final long SCREEN_OFF_DELAY_MS = 10000;  // 息屏后等待10秒（停止录制）
+    private static final long SCREEN_OFF_DELAY_MS = RecordingShutdownGuard.SCREEN_OFF_STOP_DELAY_MS;  // 息屏后等待2秒（停止录制并封口）
     private static final long SCREEN_ON_DELAY_MS = 10000;   // 亮屏后等待10秒（恢复录制）
-    private static final long SCREEN_OFF_BACKGROUND_DELAY_MS = 15000;  // 息屏后等待15秒（退后台）
+    private static final long SCREEN_OFF_BACKGROUND_DELAY_MS = RecordingShutdownGuard.SCREEN_OFF_BACKGROUND_DELAY_MS;  // 息屏后等待5秒（退后台）
     
     // 车型配置相关
     private AppConfig appConfig;
@@ -1098,6 +1100,12 @@ public class MainActivity extends AppCompatActivity implements
                 if (cameraManager != null) {
                     AutoFitTextureView view = getTextureViewForKey(cameraKey);
                     android.util.Size previewSize = cameraManager.getCameraPreviewSize(cameraKey);
+                    if (previewSize != null) {
+                        try {
+                            surface.setDefaultBufferSize(previewSize.getWidth(), previewSize.getHeight());
+                        } catch (Exception ignored) {
+                        }
+                    }
                     if (view != null && previewSize != null) {
                         applyPreviewSizeTransform(cameraKey, view, previewSize);
                     }
@@ -1116,6 +1124,9 @@ public class MainActivity extends AppCompatActivity implements
 
             @Override
             public void onSurfaceTextureUpdated(@NonNull android.graphics.SurfaceTexture surface) {
+                if (cameraManager != null) {
+                    cameraManager.onPreviewSurfaceFrameRendered(cameraKey, surface);
+                }
             }
         };
     }
@@ -3545,17 +3556,47 @@ public class MainActivity extends AppCompatActivity implements
                     onScreenOff();
                 } else if (android.content.Intent.ACTION_SCREEN_ON.equals(action)) {
                     onScreenOn();
+                } else if (RecordingShutdownGuard.isShutdownAction(action)) {
+                    handleEmergencyRecordingFinalize("系统关机广播: " + action);
                 }
             }
         };
         
-        // 注册广播接收器
+        // 注册屏幕与关机广播接收器（绝不能混入 file scheme，否则 ACTION_SCREEN_OFF 将收不到）
         android.content.IntentFilter filter = new android.content.IntentFilter();
         filter.addAction(android.content.Intent.ACTION_SCREEN_OFF);
         filter.addAction(android.content.Intent.ACTION_SCREEN_ON);
-        ContextCompat.registerReceiver(this, screenStateReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED);
+        filter.addAction(android.content.Intent.ACTION_SHUTDOWN);
+        filter.addAction(RecordingShutdownGuard.ACTION_QUICKBOOT_POWEROFF);
+        filter.addAction(RecordingShutdownGuard.ACTION_HTC_QUICKBOOT_POWEROFF);
+        ContextCompat.registerReceiver(this, screenStateReceiver, filter, ContextCompat.RECEIVER_EXPORTED);
+
+        // 单独注册存储卸载/拔出广播接收器（需 file scheme）
+        storageStateReceiver = new android.content.BroadcastReceiver() {
+            @Override
+            public void onReceive(android.content.Context context, android.content.Intent intent) {
+                if (intent == null) return;
+                String action = intent.getAction();
+                String eventPath = intent.getData() != null ? intent.getData().getPath() : null;
+                String activePath = cameraManager != null
+                        ? cameraManager.getActiveRecordingDirPath()
+                        : StorageHelper.getVideoDir(MainActivity.this).getAbsolutePath();
+                boolean usingExternal = appConfig != null && appConfig.isUsingExternalSdCard();
+                if (RecordingShutdownGuard.shouldStopRecordingOnStorageEvent(
+                        action, eventPath, activePath, usingExternal)) {
+                    handleEmergencyRecordingFinalize("存储介质卸载: " + action + " (" + eventPath + ")");
+                }
+            }
+        };
+        android.content.IntentFilter storageFilter = new android.content.IntentFilter();
+        storageFilter.addAction(android.content.Intent.ACTION_MEDIA_EJECT);
+        storageFilter.addAction(android.content.Intent.ACTION_MEDIA_UNMOUNTED);
+        storageFilter.addAction(android.content.Intent.ACTION_MEDIA_REMOVED);
+        storageFilter.addAction(android.content.Intent.ACTION_MEDIA_BAD_REMOVAL);
+        storageFilter.addDataScheme("file");
+        ContextCompat.registerReceiver(this, storageStateReceiver, storageFilter, ContextCompat.RECEIVER_EXPORTED);
         
-        AppLog.d(TAG, "息屏状态广播接收器已注册");
+        AppLog.d(TAG, "息屏、关机与存储状态广播接收器已注册");
         
         // 初始化后台切换广播接收器
         initBackgroundCommandReceiver();
@@ -3622,79 +3663,83 @@ public class MainActivity extends AppCompatActivity implements
         isScreenOff = true;
         AppLog.d(TAG, "检测到息屏");
         
-        // 取消可能存在的亮屏恢复录制任务
+        // 取消可能存在的亮屏恢复录制任务及旧息屏停止任务
         if (screenOnStartRunnable != null) {
             screenStateHandler.removeCallbacks(screenOnStartRunnable);
             screenOnStartRunnable = null;
         }
+        if (screenOffStopRunnable != null) {
+            screenStateHandler.removeCallbacks(screenOffStopRunnable);
+            screenOffStopRunnable = null;
+        }
         
-        // 判断是否为"自动录制+息屏录制"组合（需要保持相机活跃）
-        boolean keepCameraActive = appConfig.isAutoStartRecording() && appConfig.isScreenOffRecordingEnabled();
+        boolean screenOffRecording = appConfig != null && appConfig.isScreenOffRecordingEnabled();
+        if (!screenOffRecording && !isRemoteRecording) {
+            if (reopenCameraHandler != null && automationStartRecordingRunnable != null) {
+                reopenCameraHandler.removeCallbacks(automationStartRecordingRunnable);
+                automationStartRecordingRunnable = null;
+            }
+            isAutoRecordingPending = false;
+        }
         
-        // 如果正在录制
-        if (isRecording) {
-            // 如果开启了自动录制+息屏录制，继续录制
-            if (keepCameraActive) {
+        boolean activeRecording = isRecording || isPreparingRecording
+                || (cameraManager != null && cameraManager.isRecording());
+        
+        // 息屏期间需保持录制的场景：远程录制或明确开启了「息屏录制」
+        if (RecordingShutdownGuard.shouldKeepRecordingOnScreenOff(
+                activeRecording, isRemoteRecording, screenOffRecording)) {
+            if (isRemoteRecording) {
+                AppLog.d(TAG, "远程录制进行中，息屏不中断");
+            } else {
                 AppLog.d(TAG, "息屏录制已启用，继续录制");
-                return;
             }
-            
-            // 如果未开启自动录制功能，不干预手动录制，也不退后台
-            if (!appConfig.isAutoStartRecording()) {
-                AppLog.d(TAG, "手动录制中，不受息屏影响，保持前台");
-                return;
-            }
-            
-            // 开启了自动录制但未开启息屏录制，10秒后停止录制，15秒后退后台
-            AppLog.d(TAG, "息屏录制未启用，将在10秒后停止录制，15秒后退后台...");
-            wasRecordingBeforeScreenOff = true;
+            return;
+        }
+        
+        // 所有本地录制（包括规则自动录制、开机自启录制及手动录制）在未开息屏录制时，息屏后自动停止并安全封口
+        if (RecordingShutdownGuard.shouldStopRecordingOnScreenOff(
+                activeRecording, isRemoteRecording, screenOffRecording)) {
+            AppLog.i(TAG, "息屏录制未启用，将在" + (SCREEN_OFF_DELAY_MS / 1000) + "秒后自动停止录制并封口保存...");
+            wasRecordingBeforeScreenOff = appConfig != null && appConfig.isAutoStartRecording();
             
             screenOffStopRunnable = () -> {
-                // 再次检查是否仍然息屏
                 if (!isScreenOff) {
                     AppLog.d(TAG, "屏幕已亮起，取消停止录制");
                     return;
                 }
-                
-                // 检查是否仍在录制
-                if (!isRecording) {
+                boolean stillRecording = isRecording || isPreparingRecording
+                        || (cameraManager != null && cameraManager.isRecording());
+                if (!stillRecording) {
                     AppLog.d(TAG, "已不在录制状态，无需停止");
                     return;
                 }
-                
-                // 检查是否启用了自动录制（防止在等待期间用户关闭了设置）
-                if (!appConfig.isAutoStartRecording()) {
-                    AppLog.d(TAG, "自动录制功能已关闭，忽略");
+                if (isRemoteRecording) {
+                    AppLog.d(TAG, "远程录制进行中，跳过息屏停录");
                     return;
                 }
-                
-                // 检查息屏录制设置是否被更改（防止在等待期间用户开启了息屏录制）
-                if (appConfig.isScreenOffRecordingEnabled()) {
+                if (appConfig != null && appConfig.isScreenOffRecordingEnabled()) {
                     AppLog.d(TAG, "息屏录制已被启用，继续录制");
                     return;
                 }
                 
-                AppLog.d(TAG, "息屏已持续10秒，自动停止录制");
+                AppLog.i(TAG, "息屏已持续" + (SCREEN_OFF_DELAY_MS / 1000) + "秒，自动停止录制并释放摄像头");
+                closeCamerasOnRecordingStopped = true;
                 stopRecording();
                 runOnUiThread(() -> {
-                    Toast.makeText(MainActivity.this, "息屏10秒，已自动停止录制", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(MainActivity.this, "息屏已自动停止录制并保存", Toast.LENGTH_SHORT).show();
                 });
             };
             
             screenStateHandler.postDelayed(screenOffStopRunnable, SCREEN_OFF_DELAY_MS);
-            
-            // 同时安排15秒后退后台（与停止录制任务并行）
             scheduleBackgroundTask();
         } else {
             // 未在录制
-            if (keepCameraActive) {
-                // 开启了自动录制+息屏录制，保持前台（以便亮屏后可以立即录制）
+            if (appConfig != null && appConfig.isAutoStartRecording() && screenOffRecording) {
                 AppLog.d(TAG, "息屏录制模式，保持相机活跃");
                 return;
             }
             
-            // 其他情况：15秒后退后台，释放相机资源
-            AppLog.d(TAG, "未在录制，将在15秒后退到后台释放相机资源...");
+            AppLog.d(TAG, "未在录制，将在" + (SCREEN_OFF_BACKGROUND_DELAY_MS / 1000) + "秒后退到后台释放相机资源...");
             scheduleBackgroundTask();
         }
     }
@@ -3727,7 +3772,7 @@ public class MainActivity extends AppCompatActivity implements
                 return;
             }
             
-            AppLog.d(TAG, "息屏已持续15秒，退到后台释放相机资源");
+            AppLog.d(TAG, "息屏已持续" + (SCREEN_OFF_BACKGROUND_DELAY_MS / 1000) + "秒，退到后台释放相机资源");
             
             // 关闭摄像头释放资源
             if (cameraManager != null) {
@@ -3739,7 +3784,7 @@ public class MainActivity extends AppCompatActivity implements
             com.kooo.evcam.lifecycle.AppExitCoordinator.moveUiToBackground(MainActivity.this);
             
             runOnUiThread(() -> {
-                Toast.makeText(MainActivity.this, "息屏15秒，已退到后台", Toast.LENGTH_SHORT).show();
+                Toast.makeText(MainActivity.this, "息屏已退到后台", Toast.LENGTH_SHORT).show();
             });
         };
         
@@ -4186,6 +4231,49 @@ public class MainActivity extends AppCompatActivity implements
         }
     }
 
+    /**
+     * 关机、断电、存储卸载等紧急场景下同步停止并封口当前录制分段，避免遗留损坏的 .mp4.pending 碎片。
+     */
+    public void handleEmergencyRecordingFinalize(@NonNull String reason) {
+        if (screenStateHandler != null) {
+            if (screenOffStopRunnable != null) {
+                screenStateHandler.removeCallbacks(screenOffStopRunnable);
+                screenOffStopRunnable = null;
+            }
+            if (screenOnStartRunnable != null) {
+                screenStateHandler.removeCallbacks(screenOnStartRunnable);
+                screenOnStartRunnable = null;
+            }
+            if (screenOffBackgroundRunnable != null) {
+                screenStateHandler.removeCallbacks(screenOffBackgroundRunnable);
+                screenOffBackgroundRunnable = null;
+            }
+        }
+        if (reopenCameraHandler != null && automationStartRecordingRunnable != null) {
+            reopenCameraHandler.removeCallbacks(automationStartRecordingRunnable);
+            automationStartRecordingRunnable = null;
+        }
+        isAutoRecordingPending = false;
+        wasRecordingBeforeScreenOff = false;
+
+        if (cameraManager != null && (isRecording || isRemoteRecording || isPreparingRecording
+                || cameraManager.isRecording() || cameraManager.isPreparingRecording())) {
+            AppLog.w(TAG, "触发紧急停录封口: " + reason);
+            boolean ok = cameraManager.stopRecordingBlocking(
+                    true, RecordingShutdownGuard.EMERGENCY_STOP_WAIT_TIMEOUT_MS);
+            isRemoteRecording = false;
+            closeCamerasOnRecordingStopped = false;
+            if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+                resetRecordingStateAndUi();
+            } else {
+                runOnUiThread(this::resetRecordingStateAndUi);
+            }
+            cameraManager.closeAllCameras();
+            AppLog.i(TAG, "紧急停录封口完成: ok=" + ok + ", reason=" + reason);
+            AppLog.saveToPersistentLog(this);
+        }
+    }
+
     private void stopRecording() {
         if (cameraManager != null) {
             cameraManager.stopRecording(false, () -> {
@@ -4221,8 +4309,12 @@ public class MainActivity extends AppCompatActivity implements
         return new com.kooo.evcam.lifecycle.AppExitCoordinator.ExitHooks() {
             @Override
             public void stopRecordingIfNeeded() {
-                if (isRecording) {
-                    stopRecording();
+                if (cameraManager != null && (isRecording || isRemoteRecording || isPreparingRecording
+                        || cameraManager.isRecording() || cameraManager.isPreparingRecording())) {
+                    cameraManager.stopRecordingBlocking(
+                            false, RecordingShutdownGuard.EMERGENCY_STOP_WAIT_TIMEOUT_MS);
+                    isRemoteRecording = false;
+                    resetRecordingStateAndUi();
                 }
             }
 
@@ -4662,13 +4754,15 @@ public class MainActivity extends AppCompatActivity implements
             cameraManager.setMainPreviewEnabled(false);
         }
         
-        // 如果正在录制但 Activity 即将被销毁，提前停止录制
-        // 这给予了比 onDestroy 更充裕的时间来完成清理
-        if (isRecording && cameraManager != null && isFinishing()) {
+        // 如果正在录制但 Activity 即将被销毁，提前同步停止并封口录制
+        // 这给予了比 onDestroy 更充裕的时间来完成清理，避免留下 .mp4.pending 碎片
+        if ((isRecording || isPreparingRecording || cameraManager != null && cameraManager.isRecording())
+                && cameraManager != null && isFinishing()) {
             AppLog.d(TAG, "Activity is finishing, stopping recording in onStop for safer cleanup");
             try {
-                cameraManager.stopRecording();
+                cameraManager.stopRecordingBlocking(false, 1500L);
                 isRecording = false;
+                isPreparingRecording = false;
                 // 停止录制相关的 UI 更新（Activity 即将销毁，不显示 Toast）
                 stopBlinkAnimation();
                 stopRecordingTimer();
@@ -4845,7 +4939,7 @@ public class MainActivity extends AppCompatActivity implements
             remoteCommandDispatcher.cleanup();
         }
         
-        // 清理息屏录制相关资源
+        // 清理息屏录制与关机广播接收器
         if (screenStateReceiver != null) {
             try {
                 unregisterReceiver(screenStateReceiver);
@@ -4853,6 +4947,14 @@ public class MainActivity extends AppCompatActivity implements
                 AppLog.w(TAG, "注销息屏广播接收器时出错: " + e.getMessage());
             }
             screenStateReceiver = null;
+        }
+        if (storageStateReceiver != null) {
+            try {
+                unregisterReceiver(storageStateReceiver);
+            } catch (Exception e) {
+                AppLog.w(TAG, "注销存储广播接收器时出错: " + e.getMessage());
+            }
+            storageStateReceiver = null;
         }
         
         // 清理后台切换广播接收器
