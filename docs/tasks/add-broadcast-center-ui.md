@@ -20,7 +20,7 @@
 
 ## 最近记录
 
-- 2026-11-28 02:16:00 +08:00 | 发布 `build29` 至 GitHub Pre-release（`056a9f3` / `v1.6.6-test-11280205-build29`） | 归档 `build27` 至 `outputs/archive/`，推送分支与附注标签至 `johnwyatt041-commits/EVCam`，单 A 版 5 资产远端 SHA256 核验一致 | [notes](../../outputs/EVCam-E5-build29-1.6.6-test-11280205-notes.md)
+- 2026-11-28 02:16:00 +08:00 | 发布 `build29` 至 GitHub Pre-release（`056a9f3` / `v1.6.6-test-11280205-build29`） | 归档 `build27` 至 `outputs/archive/`，推送分支与附注标签至 `johnwyatt041-commits/EVCam`，单 A 版 5 资产远端 SHA256 核验一致 | [notes](../../outputs/archive/EVCam-E5-build29-1.6.6-test-11280205-notes.md)
 - 2026-11-28 02:07:30 +08:00 | 完成「6. 广播中心」源码定版与全量单测/Lint 校验（`1.6.6-test-11280205` / `versionCode = 89`） | 新增目录清单、UI 与 3 项单测；`verify.ps1` `410` 测全过、Debug/Release 构建、Lint `0` errors 与 APK 签名资产校验通过 | [STATUS.md](../STATUS.md)
 
 ## 下一步
