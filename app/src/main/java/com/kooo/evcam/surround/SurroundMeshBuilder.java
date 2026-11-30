@@ -436,16 +436,30 @@ public final class SurroundMeshBuilder {
                                                    int cols,
                                                    int rows,
                                                    int soloCamIndex) {
+        return buildBirdGroundMesh(profile, cols, rows, soloCamIndex, null);
+    }
+
+    /**
+     * 构建 360 全景鸟瞰地面融合网格，支持传入等比缩放后的 `worldBounds`。
+     */
+    @NonNull
+    public static GridMeshData buildBirdGroundMesh(@NonNull SurroundCalibrationProfile profile,
+                                                   int cols,
+                                                   int rows,
+                                                   int soloCamIndex,
+                                                   @Nullable SurroundCalibrationProfile.BirdWorldBounds worldBounds) {
         int safeCols = Math.max(8, Math.min(80, cols));
         int safeRows = Math.max(8, Math.min(120, rows));
 
         int vertexCount = (safeCols + 1) * (safeRows + 1);
         float[] verts = new float[vertexCount * BIRD_FLOATS_PER_VERTEX];
 
-        double halfW = profile.getHalfWorldWidthCm();
-        double minY = profile.getWorldMinYCm();
-        double maxY = profile.getWorldMaxYCm();
-        double worldSpanY = maxY - minY;
+        SurroundCalibrationProfile.BirdWorldBounds bounds =
+                worldBounds != null ? worldBounds : profile.getDefaultBirdBounds();
+        double halfW = bounds.halfWidthCm;
+        double minY = bounds.minYCm;
+        double maxY = bounds.maxYCm;
+        double worldSpanY = bounds.spanYCm();
 
         // 车底内框严格位于 E5 车体内部（避免吞噬前后摄近车真实路面）
         final float blindMinX = -84.0f;

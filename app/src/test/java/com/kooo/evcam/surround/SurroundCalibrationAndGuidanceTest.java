@@ -624,10 +624,10 @@ public class SurroundCalibrationAndGuidanceTest {
         SurroundCalibrationProfile refProfile = SurroundCalibrationManager.createBuiltInE5Profile(206, 530, 0);
         double birdOffsetYCm = SurroundCalibrationProfile.DEFAULT_BIRD_CENTER_OFFSET_Y_CM;
         double[][] refRvecs = {
-                {1.741485313283, 0.01936683222, -0.006350234237},
-                {-0.036989252334, 2.775717487754, -1.442249732115},
-                {1.744375361186, 1.728794319528, -0.762608256293},
-                {1.757222848887, -1.723575517912, 0.754276099382}
+                {1.78515891177, -0.017773348458, 0.002999789104},
+                {-0.019200927812, 2.767484678896, -1.426460599574},
+                {1.750980904376, 1.705862551182, -0.763697555987},
+                {1.757614642611, -1.729163083397, 0.751227344784}
         };
         String[] keys = {"front", "back", "left", "right"};
         byte[] paramBytes = new byte[SurroundFactoryCalibrationParser.PARAM_FILE_BYTES];
@@ -799,5 +799,38 @@ public class SurroundCalibrationAndGuidanceTest {
             }
         }
         return bytes;
+    }
+
+    @Test
+    public void isotropicBirdBoundsPreserveOneToOneScaleAcrossWideAndNarrowViewports() {
+        SurroundCalibrationProfile profile = SurroundCalibrationManager.createBuiltInE5Profile(206, 530, 0);
+
+        // Wide viewport (e.g. E5 landscape left pane aspect ~0.667 > base aspect ~0.515): expand halfWidthCm, keep Y bounds
+        SurroundCalibrationProfile.BirdWorldBounds wideBounds = profile.resolveIsotropicBirdBounds(0.667f);
+        assertEquals(0.667, (wideBounds.halfWidthCm * 2.0) / wideBounds.spanYCm(), 1e-4);
+        assertTrue(wideBounds.halfWidthCm > profile.getHalfWorldWidthCm());
+        assertEquals(profile.getWorldMinYCm(), wideBounds.minYCm, 1e-6);
+        assertEquals(profile.getWorldMaxYCm(), wideBounds.maxYCm, 1e-6);
+
+        // Narrow viewport (aspect 0.40 < base aspect ~0.515): keep halfWidthCm, expand Y bounds symmetrically
+        SurroundCalibrationProfile.BirdWorldBounds narrowBounds = profile.resolveIsotropicBirdBounds(0.40f);
+        assertEquals(profile.getHalfWorldWidthCm(), narrowBounds.halfWidthCm, 1e-6);
+        assertEquals(0.40, (narrowBounds.halfWidthCm * 2.0) / narrowBounds.spanYCm(), 1e-4);
+        assertTrue(narrowBounds.minYCm < profile.getWorldMinYCm());
+        assertTrue(narrowBounds.maxYCm > profile.getWorldMaxYCm());
+        assertEquals(profile.getWorldMinYCm() - narrowBounds.minYCm,
+                narrowBounds.maxYCm - profile.getWorldMaxYCm(), 1e-6);
+
+        LineStripBatch wideGuidance = SurroundGuidanceCalculator.buildBirdGuidanceStrips(0f, false, wideBounds, 12);
+        assertEquals(2, wideGuidance.stripVertexCounts.length);
+        for (float v : wideGuidance.triangleStripVertices) {
+            assertTrue(Float.isFinite(v));
+        }
+
+        LineStripBatch wideGrid = SurroundGuidanceCalculator.buildCalibrationGridBatch(wideBounds);
+        assertTrue(wideGrid.stripVertexCounts.length >= 16);
+        for (float v : wideGrid.triangleStripVertices) {
+            assertTrue(Float.isFinite(v));
+        }
     }
 }

@@ -210,6 +210,41 @@ public final class SurroundCalibrationProfile {
         return cameras.get(position);
     }
 
+    /** 鸟瞰视口世界坐标边界（cm），用于按视口宽高比保持 1:1 等比地面缩放。 */
+    public static final class BirdWorldBounds {
+        public final double halfWidthCm;
+        public final double minYCm;
+        public final double maxYCm;
+
+        public BirdWorldBounds(double halfWidthCm, double minYCm, double maxYCm) {
+            this.halfWidthCm = Math.max(50.0, halfWidthCm);
+            this.minYCm = minYCm;
+            this.maxYCm = Math.max(minYCm + 100.0, maxYCm);
+        }
+
+        public double spanYCm() {
+            return Math.max(100.0, maxYCm - minYCm);
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            if (this == o) return true;
+            if (!(o instanceof BirdWorldBounds)) return false;
+            BirdWorldBounds that = (BirdWorldBounds) o;
+            return Double.compare(that.halfWidthCm, halfWidthCm) == 0
+                    && Double.compare(that.minYCm, minYCm) == 0
+                    && Double.compare(that.maxYCm, maxYCm) == 0;
+        }
+
+        @Override
+        public int hashCode() {
+            int r = Double.hashCode(halfWidthCm);
+            r = 31 * r + Double.hashCode(minYCm);
+            r = 31 * r + Double.hashCode(maxYCm);
+            return r;
+        }
+    }
+
     public double getHalfWorldWidthCm() {
         return (groundWidthCm * 0.5) + BIRD_SIDE_MARGIN_CM;
     }
@@ -220,6 +255,33 @@ public final class SurroundCalibrationProfile {
 
     public double getWorldMaxYCm() {
         return (groundLengthCm * 0.5) + BIRD_FRONT_MARGIN_CM + groundFrontExtensionCm;
+    }
+
+    @NonNull
+    public BirdWorldBounds getDefaultBirdBounds() {
+        return new BirdWorldBounds(getHalfWorldWidthCm(), getWorldMinYCm(), getWorldMaxYCm());
+    }
+
+    /**
+     * 按鸟瞰视口实际宽高比（width / height）扩展 X 或 Y 世界边界，保证路面与车模在屏幕上保持严格 1:1 物理比例（避免宽屏横向拉胖）。
+     */
+    @NonNull
+    public BirdWorldBounds resolveIsotropicBirdBounds(float viewportAspect) {
+        double baseHalfW = Math.max(50.0, getHalfWorldWidthCm());
+        double baseMinY = getWorldMinYCm();
+        double baseMaxY = getWorldMaxYCm();
+        double baseSpanY = Math.max(100.0, baseMaxY - baseMinY);
+        if (!Float.isFinite(viewportAspect) || viewportAspect <= 0.1f) {
+            return new BirdWorldBounds(baseHalfW, baseMinY, baseMaxY);
+        }
+        double baseAspect = (baseHalfW * 2.0) / baseSpanY;
+        if (viewportAspect > baseAspect) {
+            double expandedHalfW = (baseSpanY * 0.5) * viewportAspect;
+            return new BirdWorldBounds(expandedHalfW, baseMinY, baseMaxY);
+        }
+        double expandedSpanY = (baseHalfW * 2.0) / viewportAspect;
+        double midY = (baseMinY + baseMaxY) * 0.5;
+        return new BirdWorldBounds(baseHalfW, midY - expandedSpanY * 0.5, midY + expandedSpanY * 0.5);
     }
 
     private static double clamp(double v, double min, double max) {

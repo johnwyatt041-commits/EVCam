@@ -1,21 +1,21 @@
 # 项目进度
 
-最后更新/核对：2026-11-30 00:56:55 +08:00（Asia/Hong_Kong）
-维护：Antigravity（已下线 `composite(B)` 构建风味并锁定仅在 **`independent(A)`** 迭代；已完成 **E5 实车 360 默认标定替换 + `mode_b` 冻帧修复 + 熄屏/关机录像封口修复** 合流提交 `a9722de` 并发布单 A 版 **`build30`** 至 GitHub fork Pre-release，版本 `1.6.6-test-11300040` / `versionCode = 90`）。执行规范：[PROGRESS_RULES.md](PROGRESS_RULES.md)。
+最后更新/核对：2026-11-30 14:32:00 +08:00（Asia/Hong_Kong）
+维护：Antigravity（已下线 `composite(B)` 构建风味并锁定仅在 **`independent(A)`** 迭代；`build30` `a9722de` 已发布 GitHub Pre-release；**本地工作树已完成 E5 `2025-06-29` 复标升级 + 旧内置微调自动迁移 + 鸟瞰 1:1 等比缩放修复 `1.6.6-test-11301430`**，待确认封包后实车验证）。执行规范：[PROGRESS_RULES.md](PROGRESS_RULES.md)。
 
 ## 当前快照
 
 | 项目 | 当前状态 |
 | --- | --- |
-| 分支与提交 | `codex/e5-recording-startup-fix` 已提交合流 **`a9722de`**（`build30` / `1.6.6-test-11300040`），已推送至 `johnwyatt041-commits/EVCam` |
-| 本地交付 | `outputs/` 顶层保留 **`build29`** + **`build30`** + **`e5_realcar_calibration.json`**（已归档 `build28` 至 `outputs/archive/`） |
-| GitHub | `johnwyatt041-commits/EVCam` 最新 Pre-release：[`v1.6.6-test-11300040-build30`](https://github.com/johnwyatt041-commits/EVCam/releases/tag/v1.6.6-test-11300040-build30)（6 资产远端 SHA256 核验一致） |
-| 离线与设备验证 | **`build30` 已过单 A 离线验证**（`.\tools\verify.ps1` `417` 测 `0` 败/错/跳 + Debug/Release + `:app:lintIndependentDebug` `0` errors / `2265` warnings）；待实车验证 |
-| 实车状态 | 回放 Wi-Fi 分享已确认正常；待下载/安装 `build30` 上银河 E5 实车验证 E5 实车 360 默认标定、`mode_b` 冻帧与熄屏封口修复，并同步关悬浮按钮测原车 360 |
+| 分支与提交 | `codex/e5-recording-startup-fix` 最新提交 `e68a05f`（含 `a9722de`）；**工作树未提交改动**：E5 `2025-06-29` 360 标定升级、rev=2 迁移与 1:1 等比视口（`1.6.6-test-11301430` / `versionCode = 90`） |
+| 本地交付 | `outputs/` 顶层保留 **`build29`** + **`build30`** + **`e5_realcar_calibration.json`**（已更新为 06-29 标定；已归档 `build28` 至 `outputs/archive/`） |
+| GitHub | `johnwyatt041-commits/EVCam` 最新 Pre-release：[`v1.6.6-test-11300040-build30`](https://github.com/johnwyatt041-commits/EVCam/releases/tag/v1.6.6-test-11300040-build30)（未含本次 14:32 本地工作树修复） |
+| 离线与设备验证 | **本地 `1.6.6-test-11301430` 已过单 A 离线验证**（`.\tools\verify.ps1` `419` 测 `0` 败/错/跳 + Debug/Release + `:app:lintIndependentDebug` `0` errors / `2265` warnings）；待封包及实车验证 |
+| 实车状态 | 实车 `build30` 反馈 360 前后距与横向比例偏差已定位并离线修复；待确认是否封包 `build31` 上车复测（并同步关悬浮按钮测原车 360） |
 
 ## 当前结论与确认边界
 
-- **银河 E5 实车 360 标定已生成并随 `build30` 发布 GitHub Pre-release（`1.6.6-test-11300040` / `a9722de`，待实车验证）**：详见 [E5 实车默认标定任务](tasks/default-e5-realcar-calibration.md)（6 资产 SHA256 核验一致，过 `417` 测与 Lint `0` errors）。
+- **银河 E5 实车 360 `2025-06-29` 标定升级、旧微调迁移与 1:1 等比缩放已离线完成（`1.6.6-test-11301430`，工作树未提交，待封包与实车验证）**：详见 [E5 实车默认标定任务](tasks/default-e5-realcar-calibration.md)（升级至 06-29 复标、`AppConfig` rev=2 一次性清旧星舰7微调与地面尺寸、`BirdWorldBounds` 消除宽屏 `28.5%` 横向拉伸，过 `419` 测与双构建）。
 - **每次上车固定 3 个 `.mp4.pending` 碎片已离线修复并随 `build30` 发布（待实车验证）**：详见 [下车熄屏/关机录像碎片修复任务](tasks/fix-shutdown-recording-fragments.md)（息屏 2 秒统一停录封口规则/手动录制、补齐 `ACTION_SHUTDOWN`/`MEDIA_EJECT` 同步有界封口、息屏禁止规则 `START` 防关门反触发、补充车门/挡位诊断日志与「息屏录制」常驻开关/`P 挡 10 秒停录`预设）。
 - **四路模式 B 切回左右预览冻帧已离线修复并随 `build30` 发布（待实车验证）**：详见 [四路模式左右预览冻帧任务](tasks/fix-mode-b-sides-freeze.md)（动态移除共享 Surface 后补提交 repeating、尺寸变化/同步时重设 `defaultBufferSize`、新增 `onSurfaceTextureUpdated` 2 级冻帧自愈不断录，并合并 `mode_a` 退场掩码与重绑时序）。
 - **设置页「6. 广播中心」已发布 `build29` GitHub Pre-release（`1.6.6-test-11280205` / `056a9f3`，待实车验证）**：详见 [广播中心任务](tasks/add-broadcast-center-ui.md)（收纳 14 项广播，5 资产 SHA256 一致，`410` 测与 Lint `0` errors）。
@@ -33,16 +33,16 @@
 
 ## 下一步
 
-1. 等待用户关掉「录制悬浮按钮」后上车实测原车 360 是否仍分块闪屏（若仍闪再停录对照）。
-2. 安装 `build30`（`EVCam-E5-A-Independent-1.6.6-test-11300040-build30-release.apk`）在银河 E5 实车验证默认 E5 360 标定、`mode_e → mode_a → mode_b` 冻帧修复、下车熄屏/关机封口防 `.pending` 碎片修复及广播中心、按钮广播与批次 A/B/C。
+1. 确认是否提交并封包发布 `build31`（含 `1.6.6-test-11301430` 06-29 360 标定升级与 1:1 等比修复），安装上银河 E5 实车复测 360 拼接及 `mode_b` 冻帧/熄屏封口修复。
+2. 等待用户关掉「录制悬浮按钮」后上车实测原车 360 是否仍分块闪屏（若仍闪再停录对照）。
 
 ## 最近更新（最多5条）
 
+- 2026-11-30 14:32:00 +08:00 | 修复 E5 实车 360 标定偏差与宽屏拉伸（`1.6.6-test-11301430`，工作树未提交） | 升级至 2025-06-29 复标、`AppConfig` rev=2 清旧内置微调与地面尺寸、`BirdWorldBounds` 1:1 等比缩放，过 `419` 测与双构建 | [E5实车默认标定](tasks/default-e5-realcar-calibration.md)
 - 2026-11-30 00:56:55 +08:00 | 封包发布 build30 并推送 GitHub Pre-release（`1.6.6-test-11300040`） | 源码 `a9722de` 打标 `v1.6.6-test-11300040-build30` 推送，单 A 版 `6` 资产远端 SHA256 核验一致、`build28` 归档，通过 `417` 测与 Lint `0` errors | [E5实车默认标定](tasks/default-e5-realcar-calibration.md)
 - 2026-11-30 00:44:42 +08:00 | 更新银河 E5 实车 360 默认标定（`1.6.6-test-11300040` / `versionCode = 90`） | 从实车 `calib.log` 生成 `outputs/e5_realcar_calibration.json` 与重投影 `.mesh` 资产替换星舰7默认；过 `417` 测与 Lint `0` errors，待实车复测 | [E5实车默认标定](tasks/default-e5-realcar-calibration.md)
 - 2026-11-30 00:25:23 +08:00 | 完成熄屏/关机录像碎片封口修复并过离线验证（`1.6.6-test-11300018` / `versionCode = 90`） | 息屏 2s 统一停录封口、关机/卸载同步封口、息屏防规则重录、VHAL 门/挡诊断及常驻开关/`P 挡 10s` 预设；`417` 测与 Lint `0` errors 通过，待实车复测 | [碎片封口](tasks/fix-shutdown-recording-fragments.md)
 - 2026-11-29 00:15:00 +08:00 | 完成 mode_b 左右预览冻帧离线修复并过验证（`1.6.6-test-11290008` / `versionCode = 90`） | 修动态移除重提交 repeating、`defaultBufferSize` 同步、`onSurfaceTextureUpdated` 2 级冻帧自愈及 Mode A 退场时序；`413` 测与 Lint `0` errors 通过，待实车复测 | [左右冻帧](tasks/fix-mode-b-sides-freeze.md)
-- 2026-11-28 23:55:00 +08:00 | 关闭 Wi-Fi 分享待办并分析 build29 实车日志 | 划除分享待办；定位 360 闪屏期间无障碍未运行且录制悬浮窗未避让，定位 `mode_b` 左右仅预览冻帧路径差异 | [360闪屏](tasks/fix-native-360-avm-screen-flicker.md) · [左右冻帧](tasks/fix-mode-b-sides-freeze.md)
 
 ## 归档与按需索引
 

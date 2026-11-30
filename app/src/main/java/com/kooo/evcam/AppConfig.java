@@ -412,6 +412,11 @@ public class AppConfig implements CameraMirrorPolicy.Store {
         this.context = context.getApplicationContext();
         this.prefs = this.context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE);
     }
+
+    AppConfig(SharedPreferences prefs) {
+        this.context = null;
+        this.prefs = prefs;
+    }
     
     // ==================== 首次启动相关方法 ====================
     
@@ -4393,6 +4398,8 @@ public class AppConfig implements CameraMirrorPolicy.Store {
     private static final String KEY_PARK_PREVIEW_CLOSE_ENABLED = "park_preview_close_enabled";
     private static final String KEY_PARK_PREVIEW_CLOSE_DELAY_SECONDS = "park_preview_close_delay_seconds";
 
+    public static final int CURRENT_SURROUND_BUILTIN_CALIB_REVISION = 2;
+    private static final String KEY_SURROUND_BUILTIN_CALIB_REVISION = "surround_builtin_calib_revision";
     private static final String KEY_SURROUND_CALIBRATION_SOURCE = "surround_calibration_source";
     private static final String KEY_SURROUND_CUSTOM_CALIBRATION_PATH = "surround_custom_calibration_path";
     private static final String KEY_SURROUND_EXTRINSICS_BUILTIN = "surround_extrinsics_builtin_json";
@@ -4521,6 +4528,34 @@ public class AppConfig implements CameraMirrorPolicy.Store {
                 normalizeParkPreviewCloseDelaySeconds(seconds)).apply();
     }
 
+    private void ensureSurroundBuiltinCalibrationMigrated() {
+        if (prefs.getInt(KEY_SURROUND_BUILTIN_CALIB_REVISION, 0) >= CURRENT_SURROUND_BUILTIN_CALIB_REVISION) {
+            return;
+        }
+        String staleExtrinsics = prefs.getString(KEY_SURROUND_EXTRINSICS_BUILTIN, "");
+        boolean hasStaleExtrinsics = staleExtrinsics != null && !staleExtrinsics.trim().isEmpty();
+        boolean hasLegacyGround = prefs.contains(KEY_SURROUND_GROUND_WIDTH_CM)
+                || prefs.contains(KEY_SURROUND_GROUND_LENGTH_CM)
+                || prefs.contains(KEY_SURROUND_GROUND_FRONT_EXT_CM);
+        SharedPreferences.Editor editor = prefs.edit();
+        editor.putInt(KEY_SURROUND_BUILTIN_CALIB_REVISION, CURRENT_SURROUND_BUILTIN_CALIB_REVISION);
+        if (hasStaleExtrinsics) {
+            editor.putString(KEY_SURROUND_EXTRINSICS_BUILTIN, "");
+        }
+        if (hasLegacyGround) {
+            editor.putInt(KEY_SURROUND_GROUND_WIDTH_CM, DEFAULT_SURROUND_GROUND_WIDTH_CM);
+            editor.putInt(KEY_SURROUND_GROUND_LENGTH_CM, DEFAULT_SURROUND_GROUND_LENGTH_CM);
+            editor.putInt(KEY_SURROUND_GROUND_FRONT_EXT_CM, DEFAULT_SURROUND_GROUND_FRONT_EXT_CM);
+        }
+        editor.apply();
+        if (hasStaleExtrinsics || hasLegacyGround) {
+            AppLog.i(TAG, "Migrated surround built-in calibration to rev="
+                    + CURRENT_SURROUND_BUILTIN_CALIB_REVISION
+                    + " (clearedExtrinsics=" + hasStaleExtrinsics
+                    + ", resetGround=" + hasLegacyGround + ")");
+        }
+    }
+
     public static String normalizeSurroundCalibrationSource(String source) {
         return SURROUND_CALIBRATION_E5_CUSTOM.equals(source)
                 ? SURROUND_CALIBRATION_E5_CUSTOM
@@ -4528,6 +4563,7 @@ public class AppConfig implements CameraMirrorPolicy.Store {
     }
 
     public String getSurroundCalibrationSource() {
+        ensureSurroundBuiltinCalibrationMigrated();
         return normalizeSurroundCalibrationSource(
                 prefs.getString(KEY_SURROUND_CALIBRATION_SOURCE, SURROUND_CALIBRATION_E5_BUILTIN));
     }
@@ -4557,6 +4593,7 @@ public class AppConfig implements CameraMirrorPolicy.Store {
     }
 
     public com.kooo.evcam.surround.SurroundExtrinsicAdjustment getSurroundExtrinsicAdjustmentForSlot(String source) {
+        ensureSurroundBuiltinCalibrationMigrated();
         String raw = prefs.getString(extrinsicsKeyForSlot(source), "");
         return com.kooo.evcam.surround.SurroundExtrinsicAdjustment.fromJson(raw);
     }
@@ -4564,6 +4601,7 @@ public class AppConfig implements CameraMirrorPolicy.Store {
     public void setSurroundExtrinsicAdjustmentForSlot(
             String source,
             com.kooo.evcam.surround.SurroundExtrinsicAdjustment adjustment) {
+        ensureSurroundBuiltinCalibrationMigrated();
         String serialized = (adjustment == null || adjustment.isIdentity()) ? "" : adjustment.toJson();
         prefs.edit().putString(extrinsicsKeyForSlot(source), serialized).apply();
     }
@@ -4590,11 +4628,13 @@ public class AppConfig implements CameraMirrorPolicy.Store {
     }
 
     public int getSurroundGroundWidthCm() {
+        ensureSurroundBuiltinCalibrationMigrated();
         return normalizeSurroundGroundWidthCm(
                 prefs.getInt(KEY_SURROUND_GROUND_WIDTH_CM, DEFAULT_SURROUND_GROUND_WIDTH_CM));
     }
 
     public void setSurroundGroundWidthCm(int widthCm) {
+        ensureSurroundBuiltinCalibrationMigrated();
         prefs.edit().putInt(KEY_SURROUND_GROUND_WIDTH_CM, normalizeSurroundGroundWidthCm(widthCm)).apply();
     }
 
@@ -4603,11 +4643,13 @@ public class AppConfig implements CameraMirrorPolicy.Store {
     }
 
     public int getSurroundGroundLengthCm() {
+        ensureSurroundBuiltinCalibrationMigrated();
         return normalizeSurroundGroundLengthCm(
                 prefs.getInt(KEY_SURROUND_GROUND_LENGTH_CM, DEFAULT_SURROUND_GROUND_LENGTH_CM));
     }
 
     public void setSurroundGroundLengthCm(int lengthCm) {
+        ensureSurroundBuiltinCalibrationMigrated();
         prefs.edit().putInt(KEY_SURROUND_GROUND_LENGTH_CM, normalizeSurroundGroundLengthCm(lengthCm)).apply();
     }
 
@@ -4616,11 +4658,13 @@ public class AppConfig implements CameraMirrorPolicy.Store {
     }
 
     public int getSurroundGroundFrontExtensionCm() {
+        ensureSurroundBuiltinCalibrationMigrated();
         return normalizeSurroundGroundFrontExtensionCm(
                 prefs.getInt(KEY_SURROUND_GROUND_FRONT_EXT_CM, DEFAULT_SURROUND_GROUND_FRONT_EXT_CM));
     }
 
     public void setSurroundGroundFrontExtensionCm(int extCm) {
+        ensureSurroundBuiltinCalibrationMigrated();
         prefs.edit().putInt(KEY_SURROUND_GROUND_FRONT_EXT_CM,
                 normalizeSurroundGroundFrontExtensionCm(extCm)).apply();
     }

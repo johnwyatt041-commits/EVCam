@@ -21,6 +21,7 @@ import com.kooo.evcam.AppLog;
 import com.kooo.evcam.blindspot.CameraMirrorPolicy;
 import com.kooo.evcam.blindspot.MirrorTarget;
 import com.kooo.evcam.surround.SurroundCalibrationProfile;
+import com.kooo.evcam.surround.SurroundCalibrationProfile.BirdWorldBounds;
 import com.kooo.evcam.surround.SurroundGuidanceCalculator.LineStripBatch;
 import com.kooo.evcam.surround.SurroundLayoutCalculator.SurroundLayoutSpec;
 import com.kooo.evcam.surround.SurroundLayoutCalculator.ViewportBox;
@@ -344,12 +345,16 @@ public final class SurroundGlRenderer implements GLSurfaceView.Renderer {
     private String cachedBirdAssetKey;
     @Nullable
     private SurroundCalibrationProfile cachedBirdProfile;
+    @Nullable
+    private BirdWorldBounds cachedBirdBounds;
     private int cachedBirdSoloIndex = -1;
 
     private FloatBuffer calibrationGridBuffer;
     private int[] calibrationGridCounts;
     @Nullable
     private SurroundCalibrationProfile cachedCalibrationGridProfile;
+    @Nullable
+    private BirdWorldBounds cachedCalibrationGridBounds;
 
     private FloatBuffer roadVertexBuffer;
     private ShortBuffer roadIndexBuffer;
@@ -381,6 +386,8 @@ public final class SurroundGlRenderer implements GLSurfaceView.Renderer {
     private int[] birdGuidanceCounts;
     @Nullable
     private SurroundCalibrationProfile cachedBirdGuidanceProfile;
+    @Nullable
+    private BirdWorldBounds cachedBirdGuidanceBounds;
     private float cachedBirdGuidanceAngle = Float.NaN;
     private boolean cachedBirdGuidanceReverse;
 
@@ -837,10 +844,11 @@ public final class SurroundGlRenderer implements GLSurfaceView.Renderer {
                                   boolean hideCarModel,
                                   int soloCamIndex) {
         if (box.isEmpty() || birdProgram == 0) return;
-        ensureBirdMesh(profile, adjustment, soloCamIndex);
+        final BirdWorldBounds birdBounds = profile.resolveIsotropicBirdBounds(box.aspectRatio());
+        ensureBirdMesh(profile, adjustment, soloCamIndex, birdBounds);
         if (!hideCarModel) {
             uploadCarTextureIfNeeded();
-            updateCarQuad(profile);
+            updateCarQuad(birdBounds);
         }
         if (birdVboId == 0 || birdIboId == 0 || birdIndexCount <= 0) return;
 
@@ -856,10 +864,10 @@ public final class SurroundGlRenderer implements GLSurfaceView.Renderer {
             float scaleY = 1.0f;
             float offsetY = 0.0f;
             if (birdMeshIsWorldCm) {
-                double halfW = Math.max(50.0, profile.getHalfWorldWidthCm());
-                double minY = profile.getWorldMinYCm();
-                double maxY = profile.getWorldMaxYCm();
-                double spanY = Math.max(100.0, maxY - minY);
+                double halfW = birdBounds.halfWidthCm;
+                double minY = birdBounds.minYCm;
+                double maxY = birdBounds.maxYCm;
+                double spanY = birdBounds.spanYCm();
                 scaleX = (float) (1.0 / halfW);
                 scaleY = (float) (2.0 / spanY);
                 offsetY = (float) (-(maxY + minY) / spanY);
@@ -915,12 +923,12 @@ public final class SurroundGlRenderer implements GLSurfaceView.Renderer {
             GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, 0);
 
             if (showGuidance) {
-                ensureBirdGuidanceBatch(profile, angleDeg, isReverse);
+                ensureBirdGuidanceBatch(profile, birdBounds, angleDeg, isReverse);
                 drawGuidanceBatch(birdGuidanceBuffer, birdGuidanceCounts);
             }
 
             if (showGrid) {
-                ensureCalibrationGridBatch(profile);
+                ensureCalibrationGridBatch(profile, birdBounds);
                 drawGuidanceBatch(calibrationGridBuffer, calibrationGridCounts);
             }
 
@@ -1154,10 +1162,10 @@ public final class SurroundGlRenderer implements GLSurfaceView.Renderer {
         }
     }
 
-    private void updateCarQuad(@NonNull SurroundCalibrationProfile profile) {
-        double halfW = Math.max(50.0, profile.getHalfWorldWidthCm());
-        double minY = profile.getWorldMinYCm();
-        double spanY = Math.max(100.0, profile.getWorldMaxYCm() - minY);
+    private void updateCarQuad(@NonNull BirdWorldBounds birdBounds) {
+        double halfW = birdBounds.halfWidthCm;
+        double minY = birdBounds.minYCm;
+        double spanY = birdBounds.spanYCm();
         if (carQuadVboId != 0
                 && Double.compare(halfW, cachedCarQuadHalfW) == 0
                 && Double.compare(minY, cachedCarQuadMinY) == 0
@@ -1183,19 +1191,22 @@ public final class SurroundGlRenderer implements GLSurfaceView.Renderer {
 
     private void ensureBirdMesh(@NonNull SurroundCalibrationProfile profile,
                                 @NonNull SurroundExtrinsicAdjustment adjustment,
-                                int soloCamIndex) {
+                                int soloCamIndex,
+                                @NonNull BirdWorldBounds birdBounds) {
         boolean dirty = birdMeshDirty.compareAndSet(true, false);
         String assetKey = resolveCalibrationAssetKey(profile, true)
                 + "|" + adjustment.toCompactSignature()
                 + "|solo=" + soloCamIndex;
+        boolean boundsUnchanged = birdMeshIsWorldCm || birdBounds.equals(cachedBirdBounds);
         if (!dirty && birdVboId != 0 && birdIboId != 0
                 && assetKey.equals(cachedBirdAssetKey)
                 && cachedBirdSoloIndex == soloCamIndex
+                && boundsUnchanged
                 && (birdMeshIsWorldCm || cachedBirdProfile == profile)) {
             return;
         }
         if (soloCamIndex >= SurroundMeshBuilder.CAM_FRONT && soloCamIndex <= SurroundMeshBuilder.CAM_RIGHT) {
-            GridMeshData soloMesh = SurroundMeshBuilder.buildBirdGroundMesh(profile, 56, 84, soloCamIndex);
+            GridMeshData soloMesh = SurroundMeshBuilder.buildBirdGroundMesh(profile, 56, 84, soloCamIndex, birdBounds);
             birdVertexBuffer = toFloatBuffer(soloMesh.vertices, birdVertexBuffer);
             birdIndexBuffer = toShortBuffer(soloMesh.indices, birdIndexBuffer);
             birdVboId = uploadStaticFloatVbo(birdVboId, birdVertexBuffer);
@@ -1204,6 +1215,7 @@ public final class SurroundGlRenderer implements GLSurfaceView.Renderer {
             birdMeshIsWorldCm = false;
             cachedBirdAssetKey = assetKey;
             cachedBirdProfile = profile;
+            cachedBirdBounds = birdBounds;
             cachedBirdSoloIndex = soloCamIndex;
             return;
         }
@@ -1231,7 +1243,7 @@ public final class SurroundGlRenderer implements GLSurfaceView.Renderer {
             birdIndexCount = activeMesh.indices.length;
             birdMeshIsWorldCm = true;
         } else {
-            GridMeshData mesh = SurroundMeshBuilder.buildBirdGroundMesh(profile, 56, 84, -1);
+            GridMeshData mesh = SurroundMeshBuilder.buildBirdGroundMesh(profile, 56, 84, -1, birdBounds);
             birdVertexBuffer = toFloatBuffer(mesh.vertices, birdVertexBuffer);
             birdIndexBuffer = toShortBuffer(mesh.indices, birdIndexBuffer);
             birdVboId = uploadStaticFloatVbo(birdVboId, birdVertexBuffer);
@@ -1241,17 +1253,22 @@ public final class SurroundGlRenderer implements GLSurfaceView.Renderer {
         }
         cachedBirdAssetKey = assetKey;
         cachedBirdProfile = profile;
+        cachedBirdBounds = birdBounds;
         cachedBirdSoloIndex = soloCamIndex;
     }
 
-    private void ensureCalibrationGridBatch(@NonNull SurroundCalibrationProfile profile) {
-        if (calibrationGridBuffer != null && cachedCalibrationGridProfile == profile) {
+    private void ensureCalibrationGridBatch(@NonNull SurroundCalibrationProfile profile,
+                                            @NonNull BirdWorldBounds birdBounds) {
+        if (calibrationGridBuffer != null
+                && cachedCalibrationGridProfile == profile
+                && birdBounds.equals(cachedCalibrationGridBounds)) {
             return;
         }
-        LineStripBatch gridBatch = SurroundGuidanceCalculator.buildCalibrationGridBatch(profile);
+        LineStripBatch gridBatch = SurroundGuidanceCalculator.buildCalibrationGridBatch(birdBounds);
         calibrationGridBuffer = toFloatBuffer(gridBatch.triangleStripVertices, calibrationGridBuffer);
         calibrationGridCounts = gridBatch.stripVertexCounts;
         cachedCalibrationGridProfile = profile;
+        cachedCalibrationGridBounds = birdBounds;
     }
 
     private void ensureRoadMesh(@NonNull SurroundCalibrationProfile profile,
@@ -1379,21 +1396,25 @@ public final class SurroundGlRenderer implements GLSurfaceView.Renderer {
     }
 
     private void ensureBirdGuidanceBatch(@NonNull SurroundCalibrationProfile profile,
+                                         @NonNull BirdWorldBounds birdBounds,
                                          float angleDeg,
                                          boolean isReverse) {
         boolean dirty = guidanceDirty.compareAndSet(true, false);
         boolean unchanged = !dirty
                 && birdGuidanceBuffer != null
                 && cachedBirdGuidanceProfile == profile
+                && birdBounds.equals(cachedBirdGuidanceBounds)
                 && cachedBirdGuidanceReverse == isReverse
                 && Math.abs(cachedBirdGuidanceAngle - angleDeg) <= 0.25f;
         if (unchanged) {
             return;
         }
-        LineStripBatch birdBatch = SurroundGuidanceCalculator.buildBirdGuidanceStrips(angleDeg, isReverse, profile, 18);
+        LineStripBatch birdBatch = SurroundGuidanceCalculator.buildBirdGuidanceStrips(
+                angleDeg, isReverse, birdBounds, 18);
         birdGuidanceBuffer = toFloatBuffer(birdBatch.triangleStripVertices, birdGuidanceBuffer);
         birdGuidanceCounts = birdBatch.stripVertexCounts;
         cachedBirdGuidanceProfile = profile;
+        cachedBirdGuidanceBounds = birdBounds;
         cachedBirdGuidanceAngle = angleDeg;
         cachedBirdGuidanceReverse = isReverse;
     }

@@ -42,10 +42,21 @@ public final class SurroundGuidanceCalculator {
                                                          boolean isReverse,
                                                          @NonNull SurroundCalibrationProfile profile,
                                                          int steps) {
+        return buildBirdGuidanceStrips(wheelAngleDeg, isReverse, profile.getDefaultBirdBounds(), steps);
+    }
+
+    /**
+     * 按指定鸟瞰视口世界坐标边界生成 1:1 等比映射的动态转向/倒车辅助轨迹线。
+     */
+    @NonNull
+    public static LineStripBatch buildBirdGuidanceStrips(float wheelAngleDeg,
+                                                         boolean isReverse,
+                                                         @NonNull SurroundCalibrationProfile.BirdWorldBounds bounds,
+                                                         int steps) {
         int safeSteps = Math.max(6, Math.min(36, steps));
-        double halfWorldW = halfW(profile.getHalfWorldWidthCm());
-        double minY = profile.getWorldMinYCm();
-        double spanY = Math.max(100.0, profile.getWorldMaxYCm() - minY);
+        double halfWorldW = halfW(bounds.halfWidthCm);
+        double minY = bounds.minYCm;
+        double spanY = bounds.spanYCm();
 
         double baseY = isReverse
                 ? SurroundCalibrationProfile.E5_CAR_MIN_Y_CM - 2.0
@@ -198,10 +209,18 @@ public final class SurroundGuidanceCalculator {
      */
     @NonNull
     public static LineStripBatch buildCalibrationGridBatch(@NonNull SurroundCalibrationProfile profile) {
-        double halfWorldW = halfW(profile.getHalfWorldWidthCm());
-        double minY = profile.getWorldMinYCm();
-        double maxY = profile.getWorldMaxYCm();
-        double spanY = Math.max(100.0, maxY - minY);
+        return buildCalibrationGridBatch(profile.getDefaultBirdBounds());
+    }
+
+    /**
+     * 按指定鸟瞰视口世界坐标边界生成 1:1 等比映射的 250 cm 车位与 100 cm 参考网格。
+     */
+    @NonNull
+    public static LineStripBatch buildCalibrationGridBatch(@NonNull SurroundCalibrationProfile.BirdWorldBounds bounds) {
+        double halfWorldW = halfW(bounds.halfWidthCm);
+        double minY = bounds.minYCm;
+        double maxY = bounds.maxYCm;
+        double spanY = bounds.spanYCm();
 
         java.util.List<double[][]> segments = new java.util.ArrayList<>();
         java.util.List<Double> halfWidths = new java.util.ArrayList<>();
@@ -229,8 +248,8 @@ public final class SurroundGuidanceCalculator {
             }
         }
 
-        // 2. 100 cm 等距细标尺网格 (X = 0, ±100, ±200; Y = 0, ±100, ±200, ±300, ±400, ±500)
-        double[] gridXs = {-200.0, -100.0, 0.0, 100.0, 200.0};
+        // 2. 100 cm 等距细标尺网格 (X = 0, ±100, ±200, ±300; Y = 0, ±100, ±200, ±300, ±400, ±500)
+        double[] gridXs = {-300.0, -200.0, -100.0, 0.0, 100.0, 200.0, 300.0};
         for (double x : gridXs) {
             if (Math.abs(x) <= halfWorldW + 5.0) {
                 segments.add(new double[][]{{x, minY}, {x, maxY}});
