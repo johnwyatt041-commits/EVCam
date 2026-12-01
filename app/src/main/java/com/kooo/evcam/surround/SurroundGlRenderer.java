@@ -307,7 +307,8 @@ public final class SurroundGlRenderer implements GLSurfaceView.Renderer {
     private final AtomicBoolean roadMeshDirty = new AtomicBoolean(true);
     private final AtomicBoolean wheelMeshDirty = new AtomicBoolean(true);
     private final AtomicBoolean carBitmapDirty = new AtomicBoolean(true);
-    private final AtomicBoolean guidanceDirty = new AtomicBoolean(true);
+    private final AtomicBoolean birdGuidanceDirty = new AtomicBoolean(true);
+    private final AtomicBoolean roadGuidanceDirty = new AtomicBoolean(true);
     private final Object surfaceReleaseLock = new Object();
     private volatile boolean rendererAttached = false;
     private volatile boolean released = false;
@@ -393,6 +394,10 @@ public final class SurroundGlRenderer implements GLSurfaceView.Renderer {
 
     private FloatBuffer roadGuidanceBuffer;
     private int[] roadGuidanceCounts;
+    @Nullable
+    private SurroundCalibrationProfile cachedRoadGuidanceProfile;
+    private float cachedRoadGuidanceAspect = Float.NaN;
+    private boolean cachedRoadGuidanceStretched;
     private float cachedRoadGuidanceAngle = Float.NaN;
     private float cachedRoadGuidanceWidthScale = Float.NaN;
     private boolean cachedRoadGuidanceReverse;
@@ -495,7 +500,8 @@ public final class SurroundGlRenderer implements GLSurfaceView.Renderer {
                 this.birdMeshDirty.set(true);
                 this.roadMeshDirty.set(true);
                 this.wheelMeshDirty.set(true);
-                this.guidanceDirty.set(true);
+                this.birdGuidanceDirty.set(true);
+                this.roadGuidanceDirty.set(true);
             } else {
                 String effectiveSlot = existingBase.isCustomCalibration
                         ? AppConfig.SURROUND_CALIBRATION_E5_CUSTOM
@@ -524,9 +530,10 @@ public final class SurroundGlRenderer implements GLSurfaceView.Renderer {
                     }
                     if (extrinsicChanged) {
                         this.roadMeshDirty.set(true);
+                        this.roadGuidanceDirty.set(true);
                     }
                     if (dimensionsChanged) {
-                        this.guidanceDirty.set(true);
+                        this.birdGuidanceDirty.set(true);
                     }
                 }
             }
@@ -539,10 +546,12 @@ public final class SurroundGlRenderer implements GLSurfaceView.Renderer {
                     && appConfig.isSurroundOverlayButtonsVisible();
             if (this.stretchRoadViews != nextStretch) {
                 this.roadMeshDirty.set(true);
+                this.roadGuidanceDirty.set(true);
             }
             if (this.guidanceEnabled != nextGuidance
                     || Math.abs(this.roadGuidanceWidthScale - nextRoadWidthScale) > 0.005f) {
-                this.guidanceDirty.set(true);
+                this.birdGuidanceDirty.set(true);
+                this.roadGuidanceDirty.set(true);
             }
             this.wheelsCollapsed = nextCollapsed;
             this.stretchRoadViews = nextStretch;
@@ -635,9 +644,11 @@ public final class SurroundGlRenderer implements GLSurfaceView.Renderer {
             this.gapPx = Math.max(4, gapPx);
             if (roadChanged) {
                 roadMeshDirty.set(true);
+                roadGuidanceDirty.set(true);
             }
             if (guideChanged) {
-                guidanceDirty.set(true);
+                birdGuidanceDirty.set(true);
+                roadGuidanceDirty.set(true);
             }
         }
         requestRenderSafe();
@@ -652,7 +663,7 @@ public final class SurroundGlRenderer implements GLSurfaceView.Renderer {
                 return;
             }
             this.roadGuidanceWidthScale = clamped;
-            this.guidanceDirty.set(true);
+            this.roadGuidanceDirty.set(true);
         }
         requestRenderSafe();
     }
@@ -664,7 +675,8 @@ public final class SurroundGlRenderer implements GLSurfaceView.Renderer {
                 return;
             }
             this.wheelAngleDeg = wheelAngleDeg;
-            this.guidanceDirty.set(true);
+            this.birdGuidanceDirty.set(true);
+            this.roadGuidanceDirty.set(true);
         }
         requestRenderSafe();
     }
@@ -721,7 +733,8 @@ public final class SurroundGlRenderer implements GLSurfaceView.Renderer {
         roadMeshDirty.set(true);
         wheelMeshDirty.set(true);
         carBitmapDirty.set(true);
-        guidanceDirty.set(true);
+        birdGuidanceDirty.set(true);
+        roadGuidanceDirty.set(true);
         SurroundCalibrationProfile initProfile = this.activeProfile;
         if (initProfile != null) {
             ensureWheelMeshes(initProfile);
@@ -984,13 +997,21 @@ public final class SurroundGlRenderer implements GLSurfaceView.Renderer {
 
         boolean isRearRoad = (topMode == SurroundViewMode.REAR);
         int camSlot = isRearRoad ? SurroundMeshBuilder.CAM_BACK : SurroundMeshBuilder.CAM_FRONT;
-        ensureRoadMesh(profile, isRearRoad, box.aspectRatio(), stretchFill);
+        float roadAspect = box.aspectRatio();
+        ensureRoadMesh(profile, isRearRoad, roadAspect, stretchFill);
 
-        drawPatchMesh(roadVboId, roadIboId, roadIndexCount, camSlot);
+        int glY = box.glY(viewportHeight);
+        GLES20.glEnable(GLES20.GL_SCISSOR_TEST);
+        GLES20.glScissor(box.left, glY, box.width, box.height);
+        try {
+            drawPatchMesh(roadVboId, roadIboId, roadIndexCount, camSlot);
 
-        if (showGuidance) {
-            ensureRoadGuidanceBatch(angleDeg, isRearRoad, roadWidthScale);
-            drawGuidanceBatch(roadGuidanceBuffer, roadGuidanceCounts);
+            if (showGuidance) {
+                ensureRoadGuidanceBatch(profile, isRearRoad, roadAspect, stretchFill, angleDeg, roadWidthScale);
+                drawGuidanceBatch(roadGuidanceBuffer, roadGuidanceCounts);
+            }
+        } finally {
+            GLES20.glDisable(GLES20.GL_SCISSOR_TEST);
         }
     }
 
@@ -1399,7 +1420,7 @@ public final class SurroundGlRenderer implements GLSurfaceView.Renderer {
                                          @NonNull BirdWorldBounds birdBounds,
                                          float angleDeg,
                                          boolean isReverse) {
-        boolean dirty = guidanceDirty.compareAndSet(true, false);
+        boolean dirty = birdGuidanceDirty.compareAndSet(true, false);
         boolean unchanged = !dirty
                 && birdGuidanceBuffer != null
                 && cachedBirdGuidanceProfile == profile
@@ -1419,21 +1440,34 @@ public final class SurroundGlRenderer implements GLSurfaceView.Renderer {
         cachedBirdGuidanceReverse = isReverse;
     }
 
-    private void ensureRoadGuidanceBatch(float angleDeg, boolean isReverse, float widthScale) {
-        boolean unchanged = roadGuidanceBuffer != null
-                && cachedRoadGuidanceReverse == isReverse
+    private void ensureRoadGuidanceBatch(@NonNull SurroundCalibrationProfile profile,
+                                         boolean isRear,
+                                         float viewportAspect,
+                                         boolean stretchFill,
+                                         float angleDeg,
+                                         float widthScale) {
+        boolean dirty = roadGuidanceDirty.compareAndSet(true, false);
+        boolean unchanged = !dirty
+                && roadGuidanceBuffer != null
+                && cachedRoadGuidanceProfile == profile
+                && cachedRoadGuidanceReverse == isRear
+                && cachedRoadGuidanceStretched == stretchFill
+                && Math.abs(cachedRoadGuidanceAspect - viewportAspect) <= 0.01f
                 && Math.abs(cachedRoadGuidanceWidthScale - widthScale) <= 0.005f
                 && Math.abs(cachedRoadGuidanceAngle - angleDeg) <= 0.25f;
         if (unchanged) {
             return;
         }
         LineStripBatch roadBatch = SurroundGuidanceCalculator.buildRoadGuidanceStrips(
-                angleDeg, isReverse, widthScale, 18);
+                angleDeg, isRear, profile, viewportAspect, stretchFill, widthScale, 24);
         roadGuidanceBuffer = toFloatBuffer(roadBatch.triangleStripVertices, roadGuidanceBuffer);
         roadGuidanceCounts = roadBatch.stripVertexCounts;
+        cachedRoadGuidanceProfile = profile;
+        cachedRoadGuidanceAspect = viewportAspect;
+        cachedRoadGuidanceStretched = stretchFill;
         cachedRoadGuidanceAngle = angleDeg;
         cachedRoadGuidanceWidthScale = widthScale;
-        cachedRoadGuidanceReverse = isReverse;
+        cachedRoadGuidanceReverse = isRear;
     }
 
     /** 退出模式 A 或退后台时释放全部 GL 资源、SurfaceTexture 与 OES 纹理，保证非模式 A 下零驻留。 */

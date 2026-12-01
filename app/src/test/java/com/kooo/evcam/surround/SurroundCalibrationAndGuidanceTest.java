@@ -129,6 +129,7 @@ public class SurroundCalibrationAndGuidanceTest {
         assertTrue(leftFarLeftX < straightFarLeftX);
 
         // 验证前/后视引导线宽度调节及上下界钳位（50% ~ 150%）
+        LineStripBatch normalFront = SurroundGuidanceCalculator.buildRoadGuidanceStrips(0f, false, 1.0f, roadSteps);
         LineStripBatch narrowRoad = SurroundGuidanceCalculator.buildRoadGuidanceStrips(0f, false, 0.60f, roadSteps);
         LineStripBatch wideRoad = SurroundGuidanceCalculator.buildRoadGuidanceStrips(0f, false, 1.40f, roadSteps);
         LineStripBatch clampedLow = SurroundGuidanceCalculator.buildRoadGuidanceStrips(0f, false, 0.10f, roadSteps);
@@ -137,12 +138,14 @@ public class SurroundCalibrationAndGuidanceTest {
         LineStripBatch exactHigh = SurroundGuidanceCalculator.buildRoadGuidanceStrips(0f, false, 1.50f, roadSteps);
         assertEquals(4, narrowRoad.stripVertexCounts.length);
         assertEquals(4, wideRoad.stripVertexCounts.length);
+        int frontStripVerts = normalFront.stripVertexCounts[0];
+        int frontStripFloats = frontStripVerts * SurroundGuidanceCalculator.FLOATS_PER_COLOR_VERTEX;
         float narrowLeftX = centerXAtStep(narrowRoad, 0, 0);
-        float normalLeftX = centerXAtStep(straight, 0, 0);
+        float normalLeftX = centerXAtStep(normalFront, 0, 0);
         float wideLeftX = centerXAtStep(wideRoad, 0, 0);
-        float narrowRightX = centerXAtStep(narrowRoad, strip0Floats * 2, 0);
-        float normalRightX = centerXAtStep(straight, strip0Floats * 2, 0);
-        float wideRightX = centerXAtStep(wideRoad, strip0Floats * 2, 0);
+        float narrowRightX = centerXAtStep(narrowRoad, frontStripFloats * 2, 0);
+        float normalRightX = centerXAtStep(normalFront, frontStripFloats * 2, 0);
+        float wideRightX = centerXAtStep(wideRoad, frontStripFloats * 2, 0);
         assertTrue(wideLeftX < normalLeftX && normalLeftX < narrowLeftX && narrowLeftX < 0f);
         assertTrue(wideRightX > normalRightX && normalRightX > narrowRightX && narrowRightX > 0f);
         assertEquals(centerXAtStep(exactLow, 0, 0), centerXAtStep(clampedLow, 0, 0), 1e-4f);
@@ -832,5 +835,133 @@ public class SurroundCalibrationAndGuidanceTest {
         for (float v : wideGrid.triangleStripVertices) {
             assertTrue(Float.isFinite(v));
         }
+    }
+
+    @Test
+    public void roadGuidanceProjectsOntoCalibratedGroundPlaneAndCurvesWithAckermannSteering() {
+        SurroundCalibrationProfile profile = SurroundCalibrationManager.createBuiltInE5Profile(206, 530, 0);
+        float aspect = 1.65f;
+        double effAspect = SurroundMeshBuilder.computeRoadEffectiveAspect(aspect, false);
+
+        // 1. Exact inverse-ray consistency between buildRoadPatchMesh and projectWorldGroundToRoadNdc
+        for (boolean isRear : new boolean[]{false, true}) {
+            CameraCalibration cam = profile.getCamera(isRear ? "back" : "front");
+            assertNotNull(cam);
+            GridMeshData roadMesh = SurroundMeshBuilder.buildRoadPatchMesh(profile, isRear, aspect, false, 48, 36);
+            double worldY = isRear ? -380.0 : 380.0;
+            for (double worldX : new double[]{-80.0, 80.0}) {
+                double[] ndc = SurroundGuidanceCalculator.projectWorldGroundToRoadNdc(
+                        cam, worldX, worldY, isRear, effAspect);
+                assertNotNull(ndc);
+                double[] expectedUv = cam.projectWorldToUv(worldX, worldY, 0.0);
+                float[] meshUv = samplePatchMeshUvAtNdc(roadMesh, 48, 36, ndc[0], ndc[1]);
+                assertEquals(expectedUv[0], meshUv[0], 0.008);
+                assertEquals(expectedUv[1], meshUv[1], 0.008);
+            }
+        }
+
+        // 2. No upward tilt ("不翘起"): front terminates strictly below horizon, rear ends higher than front
+        int steps = 20;
+        LineStripBatch frontStraight = SurroundGuidanceCalculator.buildRoadGuidanceStrips(
+                0f, false, profile, aspect, false, 1.0f, steps);
+        LineStripBatch rearStraight = SurroundGuidanceCalculator.buildRoadGuidanceStrips(
+                0f, true, profile, aspect, false, 1.0f, steps);
+        int fStrip0Floats = frontStraight.stripVertexCounts[0] * SurroundGuidanceCalculator.FLOATS_PER_COLOR_VERTEX;
+        int fLastStep = (frontStraight.stripVertexCounts[0] / 2) - 1;
+        int rStrip0Floats = rearStraight.stripVertexCounts[0] * SurroundGuidanceCalculator.FLOATS_PER_COLOR_VERTEX;
+        int rLastStep = (rearStraight.stripVertexCounts[0] / 2) - 1;
+
+        float nearFrontY = (centerYAtStep(frontStraight, 0, 0)
+                + centerYAtStep(frontStraight, fStrip0Floats * 2, 0)) * 0.5f;
+        float farFrontY = (centerYAtStep(frontStraight, 0, fLastStep)
+                + centerYAtStep(frontStraight, fStrip0Floats * 2, fLastStep)) * 0.5f;
+        float farFrontSpanX = centerXAtStep(frontStraight, fStrip0Floats * 2, fLastStep)
+                - centerXAtStep(frontStraight, 0, fLastStep);
+        assertTrue("Front near Y should start below bottom edge", nearFrontY < -0.90f);
+        assertTrue("Front far Y must stay below horizon", farFrontY > -0.05f && farFrontY < 0.08f);
+        assertTrue("Front far track span should converge tightly", farFrontSpanX > 0.08f && farFrontSpanX < 0.35f);
+
+        float farRearY = (centerYAtStep(rearStraight, 0, rLastStep)
+                + centerYAtStep(rearStraight, rStrip0Floats * 2, rLastStep)) * 0.5f;
+        assertTrue("Rear far Y must sit higher than front far Y and below rear horizon",
+                farRearY > farFrontY + 0.20f && farRearY < 0.45f);
+
+        // 3. Full-lock & multi-parameter safety, turn symmetry, and true 3D perspective foreshortening
+        float[] angles = {-42f, -25f, -5f, 0f, 5f, 25f, 42f};
+        for (float ang : angles) {
+            for (boolean isRear : new boolean[]{false, true}) {
+                for (float ws : new float[]{0.5f, 1.0f, 1.5f}) {
+                    for (boolean stretch : new boolean[]{false, true}) {
+                        LineStripBatch batch = SurroundGuidanceCalculator.buildRoadGuidanceStrips(
+                                ang, isRear, profile, 2.5f, stretch, ws, 24);
+                        assertEquals(4, batch.stripVertexCounts.length);
+                        for (int count : batch.stripVertexCounts) {
+                            assertTrue("Every strip must emit >= 4 vertices", count >= 4);
+                        }
+                        for (float v : batch.triangleStripVertices) {
+                            assertTrue("Emitted vertex value must be finite", Float.isFinite(v));
+                        }
+                    }
+                }
+            }
+        }
+
+        LineStripBatch frontRight25 = SurroundGuidanceCalculator.buildRoadGuidanceStrips(
+                25f, false, profile, aspect, false, 1.0f, steps);
+        LineStripBatch frontLeft25 = SurroundGuidanceCalculator.buildRoadGuidanceStrips(
+                -25f, false, profile, aspect, false, 1.0f, steps);
+        int frLast = (frontRight25.stripVertexCounts[0] / 2) - 1;
+        int flLast = (frontLeft25.stripVertexCounts[0] / 2) - 1;
+        int frOff2 = frontRight25.stripVertexCounts[0] * 2 * SurroundGuidanceCalculator.FLOATS_PER_COLOR_VERTEX;
+        int flOff2 = frontLeft25.stripVertexCounts[0] * 2 * SurroundGuidanceCalculator.FLOATS_PER_COLOR_VERTEX;
+        float rightFarCenterX = (centerXAtStep(frontRight25, 0, frLast)
+                + centerXAtStep(frontRight25, frOff2, frLast)) * 0.5f;
+        float leftFarCenterX = (centerXAtStep(frontLeft25, 0, flLast)
+                + centerXAtStep(frontLeft25, flOff2, flLast)) * 0.5f;
+        float rightFarY = (centerYAtStep(frontRight25, 0, frLast)
+                + centerYAtStep(frontRight25, frOff2, frLast)) * 0.5f;
+        float leftFarY = (centerYAtStep(frontLeft25, 0, flLast)
+                + centerYAtStep(frontLeft25, flOff2, flLast)) * 0.5f;
+        assertTrue(rightFarCenterX > 0.30f);
+        assertTrue(leftFarCenterX < -0.30f);
+        assertTrue("Turning foreshortens far ground projection lower than straight",
+                rightFarY < farFrontY - 0.03f && leftFarY < farFrontY - 0.03f);
+
+        // 4. Aspect & stretch lock: wide stretched view compresses ndcX by exact ratio 1.65 / (2.5 * 1.15)
+        float wideAspect = 2.5f;
+        LineStripBatch unstretchedWide = SurroundGuidanceCalculator.buildRoadGuidanceStrips(
+                0f, false, profile, wideAspect, false, 1.0f, steps);
+        LineStripBatch stretchedWide = SurroundGuidanceCalculator.buildRoadGuidanceStrips(
+                0f, false, profile, wideAspect, true, 1.0f, steps);
+        float unstretchedX = centerXAtStep(unstretchedWide, 0, 2);
+        float stretchedX = centerXAtStep(stretchedWide, 0, 2);
+        float expectedRatio = (float) (SurroundMeshBuilder.computeRoadEffectiveAspect(wideAspect, false)
+                / SurroundMeshBuilder.computeRoadEffectiveAspect(wideAspect, true));
+        assertEquals(expectedRatio, stretchedX / unstretchedX, 1e-3f);
+    }
+
+    private static float[] samplePatchMeshUvAtNdc(GridMeshData mesh, int cols, int rows, double ndcX, double ndcY) {
+        double uRatio = Math.max(0.0, Math.min(1.0, (ndcX + 1.0) * 0.5));
+        double vRatio = Math.max(0.0, Math.min(1.0, (ndcY + 1.0) * 0.5));
+        double fc = uRatio * cols;
+        double fr = vRatio * rows;
+        int c0 = Math.min(cols - 1, (int) Math.floor(fc));
+        int r0 = Math.min(rows - 1, (int) Math.floor(fr));
+        double tx = fc - c0;
+        double ty = fr - r0;
+        int stride = SurroundMeshBuilder.PATCH_FLOATS_PER_VERTEX;
+        int i00 = (r0 * (cols + 1) + c0) * stride;
+        int i10 = (r0 * (cols + 1) + c0 + 1) * stride;
+        int i01 = ((r0 + 1) * (cols + 1) + c0) * stride;
+        int i11 = ((r0 + 1) * (cols + 1) + c0 + 1) * stride;
+        float u = (float) ((1 - tx) * (1 - ty) * mesh.vertices[i00 + 2]
+                + tx * (1 - ty) * mesh.vertices[i10 + 2]
+                + (1 - tx) * ty * mesh.vertices[i01 + 2]
+                + tx * ty * mesh.vertices[i11 + 2]);
+        float v = (float) ((1 - tx) * (1 - ty) * mesh.vertices[i00 + 3]
+                + tx * (1 - ty) * mesh.vertices[i10 + 3]
+                + (1 - tx) * ty * mesh.vertices[i01 + 3]
+                + tx * ty * mesh.vertices[i11 + 3]);
+        return new float[]{u, v};
     }
 }

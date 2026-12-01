@@ -21,7 +21,7 @@ android {
         minSdk = 28
         targetSdk = 36
         versionCode = 90
-        versionName = "1.6.6-test-11301430"
+        versionName = "1.6.6-test-12011504"
         buildConfigField("boolean", "RECORDING_COMPARISON", "true")
 
 

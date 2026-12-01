@@ -587,6 +587,16 @@ public final class SurroundMeshBuilder {
     }
 
     /**
+     * 计算前/后道路视角去畸变网格与动态引导线共用的等效视场宽高比。
+     */
+    public static double computeRoadEffectiveAspect(float viewportAspect, boolean stretchFill) {
+        float safeAspect = Float.isFinite(viewportAspect)
+                ? Math.max(0.4f, Math.min(4.0f, viewportAspect))
+                : 1.65f;
+        return stretchFill ? safeAspect * 1.15 : Math.min(safeAspect, 1.65);
+    }
+
+    /**
      * 基于标定档案构建前视或后视广角去畸变网格（兼容 OpenCV 多项式鱼眼与统一球面模型）。
      *
      * @param rear         false=前视，true=后视
@@ -604,8 +614,7 @@ public final class SurroundMeshBuilder {
         int vertexCount = (safeCols + 1) * (safeRows + 1);
         float[] verts = new float[vertexCount * PATCH_FLOATS_PER_VERTEX];
 
-        float safeAspect = Math.max(0.4f, Math.min(4.0f, viewportAspect));
-        double effectiveAspect = stretchFill ? safeAspect * 1.15 : Math.min(safeAspect, 1.65);
+        double effectiveAspect = computeRoadEffectiveAspect(viewportAspect, stretchFill);
 
         CameraCalibration cam = profile != null ? profile.getCamera(rear ? "back" : "front") : null;
         boolean usePoly = cam != null ? cam.usePolynomialDistortion : true;
